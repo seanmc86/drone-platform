@@ -2,9 +2,12 @@
 
 Read this first. It is the shared context for any Claude session (VS Code, CLI, Desktop) working on this repo.
 
-- **Brief:** `drone-platform-project-brief.md`: goals, fixed decisions, open decisions, 14-week plan, how I want you to work.
-- **Tracker:** `drone-platform-tracker.xlsx` (sheet `Tasks`, IDs T001…). Task IDs in commits and notes refer to it.
-- **Progress log:** `docs/progress.md`: what's done, what's next, open questions. Update it at the end of each session.
+- **Brief (local only, gitignored):** `drone-platform-project-brief.md`: goals, fixed decisions, open decisions, 14-week plan, how I want you to work.
+- **Tracker (local only, gitignored):** `drone-platform-tracker.xlsx` (sheet `Tasks`, IDs T001…). Task IDs in commits and notes refer to it.
+- **Journal:** `docs/journal.md`: plain-language weekly write-up (what was built, why, how it fits, project status).
+  Add a section at the end of every week, and update the "Where each piece stands" table.
+- **Private presentation notes (local only, gitignored):** `private/presenting-this-project.md`: pitch, talking
+  points, likely interview questions, and a "prove it to yourself" list. Add a section at the end of every week.
 - **Decisions:** `docs/adr/`. Check before re-opening a decision that's already been made.
 
 ## Working agreement (summary of the brief)
