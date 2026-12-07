@@ -23,3 +23,14 @@ cp apps/api/.env.example apps/api/.env
 pnpm dev          # API on http://localhost:3000/health
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
 ```
+
+## Local infrastructure
+
+```sh
+docker compose up -d postgres                 # Postgres 16 + pgvector on :5432
+docker compose --profile tools up -d pgadmin  # pgAdmin on http://localhost:5050
+docker compose --profile sim up -d sitl       # PX4 SITL (SIH quadcopter), headless
+pnpm sitl:probe 14540 10                      # count MAVLink messages arriving on udp/14540
+```
+
+PX4 sends MAVLink to the host on udp/14550 (GCS link, e.g. QGroundControl) and udp/14540 (offboard/API link).

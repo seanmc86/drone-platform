@@ -16,6 +16,7 @@
     "test": "turbo run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "sitl:probe": "node tools/sitl/mavlink-probe.ts",
     "prepare": "husky"
   },
   "devDependencies": {

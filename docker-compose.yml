@@ -32,5 +32,18 @@ services:
       postgres:
         condition: service_healthy
 
+  sitl:
+    # PX4 with its built-in SIH physics engine: headless, no Gazebo. Pinned to a release for reproducibility.
+    image: px4io/px4-sitl:v1.18.0
+    profiles: [sim] # start with: docker compose --profile sim up -d sitl
+    environment:
+      PX4_SIM_MODEL: ${PX4_SIM_MODEL:-sihsim_quadx}
+    # PX4 runs an interactive shell; without a TTY it spins on stdin EOF and floods the logs.
+    # Bonus: `docker attach drone-platform-sitl-1` opens the pxh> shell (detach with Ctrl-P Ctrl-Q).
+    stdin_open: true
+    tty: true
+    # No port mapping needed for telemetry: the image's entrypoint resolves host.docker.internal and
+    # PX4 sends MAVLink to the host on udp/14550 (GCS link) and udp/14540 (offboard/API link).
+
 volumes:
   pgdata:
