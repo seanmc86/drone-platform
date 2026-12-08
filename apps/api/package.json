@@ -10,15 +10,24 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "vitest run --config vitest.config.e2e.ts"
+    "test:e2e": "vitest run --config vitest.config.e2e.ts",
+    "test:int": "vitest run --config vitest.config.int.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
+    "db:check": "drizzle-kit check && drizzle-kit generate && test -z \"$(git status --porcelain -- drizzle)\""
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.15",
     "@nestjs/schematics": "^12.0.17",
     "@nestjs/testing": "^12.6.3",
+    "@testcontainers/postgresql": "^12.2.2",
     "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "drizzle-kit": "^0.31.11",
     "supertest": "^7.3.2",
+    "testcontainers": "^12.2.2",
+    "tsx": "^4.23.15",
     "vitest": "^5.1.2"
   },
   "dependencies": {
@@ -27,8 +36,11 @@
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "uuid": "^14.0.3",
     "zod": "^4.6.7"
   }
 }

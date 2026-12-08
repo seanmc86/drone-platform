@@ -1,10 +1,20 @@
 import { z } from 'zod';
 
+const intFromEnv = (min: number, max: number, fallback: number) =>
+  z.coerce.number().int().min(min).max(max).default(fallback);
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  PORT: intFromEnv(1, 65535, 3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'log', 'debug', 'verbose']).default('log'),
+
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  DB_POOL_MAX: intFromEnv(1, 100, 10),
+  DB_STATEMENT_TIMEOUT_MS: intFromEnv(100, 600_000, 10_000),
+
+  TELEMETRY_PARTITION_MAINTENANCE: z.stringbool().default(true),
+  TELEMETRY_PARTITION_PREMAKE_DAYS: intFromEnv(1, 60, 7),
+  TELEMETRY_RETENTION_DAYS: intFromEnv(1, 3650, 30),
 });
 
 export type Env = z.infer<typeof envSchema>;
