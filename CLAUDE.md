@@ -12,6 +12,14 @@ Read this first. It is the shared context for any Claude session (VS Code, CLI, 
 - **Weekly specs:** `docs/specs/week-NN-*.md`, written and reviewed **before** implementation: tasks with tracker IDs,
   decisions (open or approved), data model, e2e scenario IDs.
 
+## Branches and pull requests
+
+- Never commit to `main` directly; everything lands through a pull request with green CI.
+- Keep PRs narrow and focused on one concern (e.g. "database layer", "auth", "OpenAPI"), not one branch per
+  week. Each PR must pass every check on its own, so the suite is verified step by step and a human can
+  reasonably review it. Stack PRs when one depends on another, and say so in the description.
+- PR descriptions list the tracker IDs, the scenario IDs covered, and how to verify locally.
+
 ## Traceability (so claims are verifiable by searching the repo)
 
 - Never report a task as done unless the repo shows it: the spec's status table is updated and the work is committed.
