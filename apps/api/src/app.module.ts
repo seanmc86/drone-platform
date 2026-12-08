@@ -10,6 +10,7 @@ import { validationError } from './common/errors.js';
 import { HttpErrorFilter } from './common/http-error.filter.js';
 import { validateEnv } from './config/env.js';
 import { DatabaseModule } from './db/database.module.js';
+import { DronesModule } from './drones/drones.module.js';
 import { HealthController } from './health/health.controller.js';
 import { TelemetryModule } from './telemetry/telemetry.module.js';
 
@@ -18,6 +19,7 @@ import { TelemetryModule } from './telemetry/telemetry.module.js';
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     DatabaseModule,
     AuthModule,
+    DronesModule,
     TelemetryModule,
   ],
   controllers: [HealthController],

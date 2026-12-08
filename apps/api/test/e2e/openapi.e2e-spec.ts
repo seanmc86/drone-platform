@@ -24,12 +24,14 @@ describe('OpenAPI', () => {
       [
         'GET /.well-known/jwks.json',
         'GET /auth/me',
+        'GET /drones',
         'GET /health',
         'POST /auth/login',
         'POST /auth/logout',
         'POST /auth/logout-all',
         'POST /auth/refresh',
         'POST /auth/register',
+        'POST /drones',
       ].sort(),
     );
 
