@@ -9,6 +9,16 @@ Read this first. It is the shared context for any Claude session (VS Code, CLI, 
 - **Private presentation notes (local only, gitignored):** `private/presenting-this-project.md`: pitch, talking
   points, likely interview questions, and a "prove it to yourself" list. Add a section at the end of every week.
 - **Decisions:** `docs/adr/`. Check before re-opening a decision that's already been made.
+- **Weekly specs:** `docs/specs/week-NN-*.md`, written and reviewed **before** implementation: tasks with tracker IDs,
+  decisions (open or approved), data model, e2e scenario IDs.
+
+## Traceability (so claims are verifiable by searching the repo)
+
+- Never report a task as done unless the repo shows it: the spec's status table is updated and the work is committed.
+- Every commit carries a `Refs: Txxx` trailer. Every e2e/integration test name starts with its scenario ID from the
+  spec (e.g. `AUTH-07`), so `grep -r AUTH-07` finds both the spec line and the test.
+- ADRs are numbered in the order written. When a decision changes, add a dated "Update" section to the original
+  ADR (initial assumption → what changed) and cross-reference the new ADR; never silently rewrite history.
 
 ## Working agreement (summary of the brief)
 
