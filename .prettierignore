@@ -5,3 +5,6 @@ coverage
 pnpm-lock.yaml
 *.xlsx
 drone-platform-project-brief.md
+# generated, byte-for-byte checked in CI
+apps/api/openapi.json
+apps/api/drizzle/meta

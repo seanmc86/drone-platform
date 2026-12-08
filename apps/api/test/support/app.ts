@@ -11,18 +11,25 @@ export interface TestApp {
 }
 
 /**
- * Boots the real AppModule against a fresh migrated database.
+ * Boots the real AppModule with the same configureApp() as production, against a fresh migrated database.
  * Env is set before AppModule is imported because config is validated at import time; Vitest isolates modules
  * per test file, so each file gets its own app and database.
  */
 export async function bootTestApp(env: Record<string, string> = {}): Promise<TestApp> {
   const databaseUrl = await createTestDatabase();
-  Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: databaseUrl, ...env });
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    ...env,
+  });
 
   const { AppModule } = await import('../../src/app.module.js');
+  const { configureApp } = await import('../../src/configure-app.js');
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  const app = moduleRef.createNestApplication<NestExpressApplication>();
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- Nest types its options as classes; a literal is the documented usage
+  const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
+  configureApp(app);
   await app.init();
 
   return {

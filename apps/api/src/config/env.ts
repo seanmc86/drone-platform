@@ -7,6 +7,18 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: intFromEnv(1, 65535, 3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'log', 'debug', 'verbose']).default('log'),
+  /** Set when running behind a load balancer (ALB) so client IPs come from X-Forwarded-For. */
+  TRUST_PROXY: z.stringbool().default(false),
+  /** Comma-separated list of allowed browser origins. Empty means no cross-origin access. */
+  CORS_ORIGINS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
 
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DB_POOL_MAX: intFromEnv(1, 100, 10),

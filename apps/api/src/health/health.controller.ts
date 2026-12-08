@@ -1,9 +1,13 @@
-import { Controller, Get } from '@nestjs/common';
-import { type HealthResponse } from '@drone/shared';
+import { Controller, Get, HttpStatus } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { type HealthResponse, HealthResponseSchema } from '@drone/shared';
+import { Returns } from '../common/returns.decorator.js';
 
+@ApiTags('health')
 @Controller('health')
 export class HealthController {
   @Get()
+  @Returns(HttpStatus.OK, HealthResponseSchema, 'The API process is alive')
   check(): HealthResponse {
     return {
       status: 'ok',

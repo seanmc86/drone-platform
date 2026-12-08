@@ -12,12 +12,23 @@ describe('validateEnv', () => {
       TELEMETRY_RETENTION_DAYS: 30,
       TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: 5000,
       TELEMETRY_PARTITION_MAINTENANCE: true,
+      TRUST_PROXY: false,
+      CORS_ORIGINS: [],
     });
   });
 
-  it('coerces numbers and booleans from strings', () => {
-    const env = validateEnv({ ...valid, PORT: '8080', TELEMETRY_PARTITION_MAINTENANCE: 'false' });
-    expect(env).toMatchObject({ PORT: 8080, TELEMETRY_PARTITION_MAINTENANCE: false });
+  it('coerces numbers, booleans and lists from strings', () => {
+    const env = validateEnv({
+      ...valid,
+      PORT: '8080',
+      TRUST_PROXY: 'true',
+      CORS_ORIGINS: 'http://a.test, http://b.test',
+    });
+    expect(env).toMatchObject({
+      PORT: 8080,
+      TRUST_PROXY: true,
+      CORS_ORIGINS: ['http://a.test', 'http://b.test'],
+    });
   });
 
   it('reports every invalid variable at once', () => {

@@ -1,0 +1,32 @@
+import { applyDecorators, HttpCode, SerializeOptions } from '@nestjs/common';
+import { ApiResponse } from '@nestjs/swagger';
+import { STATUS_CODES } from 'node:http';
+import { ErrorResponseSchema } from '@drone/shared';
+import { type z } from 'zod';
+
+/**
+ * Declares a route's success response once, for both runtime and docs (ADR-002):
+ * - SerializeOptions: the response is validated against the schema and unknown fields are stripped, so internal
+ *   fields (e.g. password_hash) can't leak.
+ * - ApiResponse: the same schema documents the response in OpenAPI.
+ */
+export function Returns(status: number, schema: z.ZodType, description?: string) {
+  return applyDecorators(
+    HttpCode(status),
+    SerializeOptions({ schema }),
+    ApiResponse({ status, standardSchema: schema, description: description ?? 'Success' }),
+  );
+}
+
+/** Documents the error responses a route can return, all in the shared ErrorResponse shape. */
+export function Errors(...statuses: number[]) {
+  return applyDecorators(
+    ...statuses.map((status) =>
+      ApiResponse({
+        status,
+        standardSchema: ErrorResponseSchema,
+        description: STATUS_CODES[status] ?? 'Error',
+      }),
+    ),
+  );
+}
