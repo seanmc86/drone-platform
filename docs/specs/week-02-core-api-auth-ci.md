@@ -1,28 +1,28 @@
 # Week 2 spec: core API, auth, CI
 
-Status: **draft, awaiting review**. Nothing below is implemented except where a task is marked _done_.
+Status: **approved 2026-12-08, in progress** on branch `feat/week-2-core-api-auth`. Task status below is kept current.
 
 Tracker tasks: T007, T008, T009, T010, T011. Every commit for this week carries a `Refs: Txxx` trailer, and every
 e2e test name starts with its scenario ID (e.g. `AUTH-07`), so each item here can be found with a repo search.
 
-| ID   | Task                                                | Status                                  | Where to look                                  |
-| ---- | --------------------------------------------------- | --------------------------------------- | ---------------------------------------------- |
-| T007 | Drizzle schema: users, drones, flights, telemetry   | Spec below (§2, §3)                     | `apps/api/src/db/schema/` (to come)            |
-| T008 | Migrations + seed script                            | Spec below (§3.4)                       | `apps/api/drizzle/`, `apps/api/src/db/seed.ts` |
-| T009 | Auth: register/login, JWT access + refresh rotation | Spec below (§4); decisions C and D open | `apps/api/src/auth/` (to come)                 |
-| T010 | OpenAPI generation + shared Zod DTOs                | Decision A approved; ADR-002 written    | `docs/adr/002-…`, `packages/shared/src/`       |
-| T011 | GitHub Actions CI                                   | _Done_ (local commit, not pushed)       | `.github/workflows/ci.yml`                     |
+| ID   | Task                                                | Status                                                                 | Where to look                                   |
+| ---- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| T007 | Drizzle schema: users, drones, flights, telemetry   | In progress                                                            | `apps/api/src/db/schema/`                       |
+| T008 | Migrations + seed script                            | Not started                                                            | `apps/api/drizzle/`, `apps/api/src/db/seed.ts`  |
+| T009 | Auth: register/login, JWT access + refresh rotation | Not started                                                            | `apps/api/src/auth/`                            |
+| T010 | OpenAPI generation + shared Zod DTOs                | Not started (ADR-002 written)                                          | `packages/shared/src/`, `apps/api/openapi.json` |
+| T011 | GitHub Actions CI                                   | Done (base workflow); integration tests and OpenAPI drift check to add | `.github/workflows/ci.yml`                      |
 
 ---
 
 ## 1. Decisions
 
-| ID  | Decision                                                                                    | Status                                                                                  | Record                         |
-| --- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------ |
-| A   | API contracts: Zod schemas via NestJS 12 Standard Schema support                            | Approved 2026-12-08                                                                     | ADR-002; ADR-001 "Update" note |
-| B   | Partition `telemetry_points` by time, from week 2                                           | **Open**: see §3.2                                                                      | ADR-004 once decided           |
-| C   | Auth: self-built and hardened vs managed identity provider                                  | **Open**: see §4.1                                                                      | ADR-003 once decided           |
-| D   | Libraries: Drizzle 0.45, `pg`, `@node-rs/argon2`, `jose`, custom guard, `@nestjs/throttler` | Approved except the guard (explained in §4.5) and `jose` (replaces `@nestjs/jwt`, §4.4) | This spec                      |
+| ID  | Decision                                                                                    | Status                   | Record                         |
+| --- | ------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------ |
+| A   | API contracts: Zod schemas via NestJS 12 Standard Schema support                            | Approved 2026-12-08      | ADR-002; ADR-001 "Update" note |
+| B   | Partition `telemetry_points` by time, from week 2                                           | Approved 2026-12-08 (B1) | ADR-004                        |
+| C   | Auth: self-built and hardened vs managed identity provider                                  | Approved 2026-12-08 (C1) | ADR-003                        |
+| D   | Libraries: Drizzle 0.45, `pg`, `@node-rs/argon2`, `jose`, custom guard, `@nestjs/throttler` | Approved 2026-12-08      | This spec, ADR-003             |
 
 ADRs are numbered in the order they're written. The brief's "ADR-002 transport" and "ADR-003 WebSocket vs SSE"
 become ADR-005 and ADR-006 (tracker T016 and T025 labels to update).
