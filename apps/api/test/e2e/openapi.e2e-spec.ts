@@ -20,7 +20,18 @@ describe('OpenAPI', () => {
     const routes = Object.entries(doc.paths).flatMap(([path, ops]) =>
       Object.keys(ops).map((method) => `${method.toUpperCase()} ${path}`),
     );
-    expect(routes).toEqual(['GET /health']);
+    expect(routes.sort()).toEqual(
+      [
+        'GET /.well-known/jwks.json',
+        'GET /auth/me',
+        'GET /health',
+        'POST /auth/login',
+        'POST /auth/logout',
+        'POST /auth/logout-all',
+        'POST /auth/refresh',
+        'POST /auth/register',
+      ].sort(),
+    );
 
     const committed: unknown = JSON.parse(
       readFileSync(new URL('../../openapi.json', import.meta.url), 'utf8'),

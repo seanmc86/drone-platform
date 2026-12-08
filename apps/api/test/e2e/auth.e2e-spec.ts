@@ -1,0 +1,327 @@
+/**
+ * Auth end-to-end scenarios (week 2 spec §6). The whole app runs in-process against real Postgres; every
+ * response is checked against the shared contracts in @drone/shared.
+ */
+import { createPrivateKey, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { AuthResponseSchema, UserSchema } from '@drone/shared';
+import { createLocalJWKSet, jwtVerify, SignJWT } from 'jose';
+import pg from 'pg';
+import request from 'supertest';
+import { bootTestApp, type TestApp } from '../support/app.js';
+import {
+  expectError,
+  login,
+  refresh,
+  registerUser,
+  STRONG_PASSWORD,
+  uniqueEmail,
+} from '../support/http.js';
+
+let t: TestApp;
+let db: pg.Client;
+
+beforeAll(async () => {
+  // A high per-IP limit here; AUTH-14 tests the limiter in its own file.
+  t = await bootTestApp({ AUTH_RATE_LIMIT_PER_MINUTE: '10000' });
+  db = new pg.Client({ connectionString: t.databaseUrl });
+  await db.connect();
+});
+
+afterAll(async () => {
+  await db.end();
+  await t.close();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Moves the app's clock (Date only, so sockets and timers keep working). */
+function travel(ms: number) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + ms);
+}
+
+async function authEvents(userId: string): Promise<string[]> {
+  const res = await db.query<{ type: string }>(
+    'SELECT type FROM auth_events WHERE user_id = $1 ORDER BY created_at, id',
+    [userId],
+  );
+  return res.rows.map((r) => r.type);
+}
+
+describe('registration', () => {
+  it('AUTH-01 register returns 201 with tokens and no password data', async () => {
+    const email = uniqueEmail();
+    const res = await request(t.server)
+      .post('/auth/register')
+      .send({ email: `  ${email.toUpperCase()} `, password: STRONG_PASSWORD, displayName: 'Ada' })
+      .expect(201);
+
+    const body = AuthResponseSchema.parse(res.body);
+    expect(body.user.email).toBe(email); // trimmed and lower-cased
+    expect(body.tokens.tokenType).toBe('Bearer');
+    expect(JSON.stringify(res.body)).not.toMatch(/password|hash/i);
+    expect(await authEvents(body.user.id)).toEqual(['register']);
+  });
+
+  it('AUTH-02 registering an existing email in a different case returns 409', async () => {
+    const { user } = await registerUser(t.server);
+    const res = await request(t.server)
+      .post('/auth/register')
+      .send({ email: user.email.toUpperCase(), password: STRONG_PASSWORD, displayName: 'Copy' })
+      .expect(409);
+    expectError(res.body, 409);
+  });
+
+  it.each([
+    ['too short', 'short-pass-1', /at least 15|>=15/i],
+    ['common', '1qaz2wsx3edc4rfv', /too common/i],
+    ['contains the email name', 'marigold-flight-plan-2026', /must not contain/i],
+  ])('AUTH-03 rejects a %s password with a field-level 400', async (_label, password, message) => {
+    const res = await request(t.server)
+      .post('/auth/register')
+      .send({ email: uniqueEmail('marigold'), password, displayName: 'Mari' })
+      .expect(400);
+    const error = expectError(res.body, 400);
+    expect(error.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: 'password' })]),
+    );
+    expect(error.issues?.map((i) => i.message).join(' ')).toMatch(message);
+  });
+});
+
+describe('login', () => {
+  it('AUTH-04 login returns tokens whose access token verifies against the JWKS endpoint', async () => {
+    const { user, password } = await registerUser(t.server);
+    const res = await login(t.server, user.email, password);
+    expect(res.status).toBe(200);
+    const { tokens } = AuthResponseSchema.parse(res.body);
+
+    const jwks = await request(t.server).get('/.well-known/jwks.json').expect(200);
+    const { payload, protectedHeader } = await jwtVerify(
+      tokens.accessToken,
+      createLocalJWKSet(jwks.body as Parameters<typeof createLocalJWKSet>[0]),
+      { issuer: 'drone-platform-api', audience: 'drone-platform', algorithms: ['EdDSA'] },
+    );
+    expect(protectedHeader.alg).toBe('EdDSA');
+    expect(payload.sub).toBe(user.id);
+    expect(Number(payload.exp) - Number(payload.iat)).toBe(900);
+  });
+
+  it('AUTH-05 wrong password and unknown email get identical 401 responses', async () => {
+    const { user } = await registerUser(t.server);
+    const wrongPassword = await login(t.server, user.email, 'not the right password at all');
+    const unknownEmail = await login(
+      t.server,
+      uniqueEmail('nobody'),
+      'not the right password at all',
+    );
+    expect(wrongPassword.status).toBe(401);
+    expect(unknownEmail.status).toBe(401);
+    expect(wrongPassword.body).toEqual(unknownEmail.body);
+    expect(expectError(wrongPassword.body, 401).message).toBe('Invalid email or password');
+  });
+
+  it('AUTH-06 five failures lock the email (429), identically for unknown emails', async () => {
+    const { user, password } = await registerUser(t.server);
+    const sequence = async (email: string, finalPassword: string) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        statuses.push((await login(t.server, email, 'wrong password attempt')).status);
+      }
+      const final = await login(t.server, email, finalPassword);
+      statuses.push(final.status);
+      return { statuses, finalBody: final.body as unknown };
+    };
+
+    const known = await sequence(user.email, password); // correct password on the 6th try
+    const unknown = await sequence(uniqueEmail('ghost'), password);
+    expect(known.statuses).toEqual([401, 401, 401, 401, 401, 429]);
+    expect(unknown.statuses).toEqual(known.statuses);
+    expect(unknown.finalBody).toEqual(known.finalBody);
+
+    // After the 1-minute lock, the correct password works again and clears the counter.
+    travel(61_000);
+    expect((await login(t.server, user.email, password)).status).toBe(200);
+  });
+});
+
+describe('refresh tokens', () => {
+  it('AUTH-07 refresh rotates: new pair returned, old token marked used', async () => {
+    const { tokens } = await registerUser(t.server);
+    const res = await refresh(t.server, tokens.refreshToken);
+    expect(res.status).toBe(200);
+    const rotated = AuthResponseSchema.parse(res.body).tokens;
+    expect(rotated.refreshToken).not.toBe(tokens.refreshToken);
+    expect(rotated.accessToken).not.toBe(tokens.accessToken);
+
+    const used = await db.query<{ used: boolean }>(
+      `SELECT used_at IS NOT NULL AS used FROM refresh_tokens
+        WHERE token_hash = sha256(convert_to($1, 'UTF8'))`,
+      [tokens.refreshToken],
+    );
+    expect(used.rows[0]?.used).toBe(true);
+  });
+
+  it('AUTH-08 reusing a rotated token outside the grace window revokes the whole session', async () => {
+    const { user, tokens: original } = await registerUser(t.server);
+    const second = AuthResponseSchema.parse(
+      (await refresh(t.server, original.refreshToken)).body,
+    ).tokens;
+
+    travel(11_000); // past the 10 s grace window
+    const reuse = await refresh(t.server, original.refreshToken);
+    expect(reuse.status).toBe(401);
+    expectError(reuse.body, 401);
+
+    // The legitimate newest token is dead too: the attacker and the user both have to sign in again.
+    expect((await refresh(t.server, second.refreshToken)).status).toBe(401);
+    const session = await db.query<{ revoked_reason: string }>(
+      'SELECT revoked_reason FROM sessions WHERE user_id = $1',
+      [user.id],
+    );
+    expect(session.rows[0]?.revoked_reason).toBe('refresh_token_reuse');
+    expect(await authEvents(user.id)).toContain('refresh_reuse');
+  });
+
+  it('AUTH-15 a retry within the grace window gets a fresh token instead of revoking', async () => {
+    const { tokens: original } = await registerUser(t.server);
+    const lost = AuthResponseSchema.parse(
+      (await refresh(t.server, original.refreshToken)).body,
+    ).tokens; // pretend this response never reached the client
+
+    const retry = await refresh(t.server, original.refreshToken);
+    expect(retry.status).toBe(200);
+    const fresh = AuthResponseSchema.parse(retry.body).tokens;
+
+    expect((await refresh(t.server, lost.refreshToken)).status).toBe(401); // superseded
+    expect((await refresh(t.server, fresh.refreshToken)).status).toBe(200); // session still alive
+  });
+
+  it('AUTH-09 unknown and expired refresh tokens return 401', async () => {
+    expect((await refresh(t.server, 'definitely-not-a-real-token')).status).toBe(401);
+
+    const { tokens } = await registerUser(t.server);
+    travel(8 * 86_400_000); // past the 7-day idle expiry
+    const expired = await refresh(t.server, tokens.refreshToken);
+    expect(expired.status).toBe(401);
+    expect(expectError(expired.body, 401).message).toBe('Invalid or expired refresh token');
+  });
+});
+
+describe('logout', () => {
+  it('AUTH-10 logout ends that session only', async () => {
+    const { user, password } = await registerUser(t.server);
+    const a = AuthResponseSchema.parse((await login(t.server, user.email, password)).body).tokens;
+    const b = AuthResponseSchema.parse((await login(t.server, user.email, password)).body).tokens;
+
+    await request(t.server).post('/auth/logout').send({ refreshToken: a.refreshToken }).expect(204);
+    expect((await refresh(t.server, a.refreshToken)).status).toBe(401);
+    expect((await refresh(t.server, b.refreshToken)).status).toBe(200);
+
+    // Unknown tokens get the same 204, so logout can't be used to probe tokens.
+    await request(t.server).post('/auth/logout').send({ refreshToken: 'unknown' }).expect(204);
+  });
+
+  it('AUTH-11 logout-all ends every session for the user', async () => {
+    const { user, password } = await registerUser(t.server);
+    const a = AuthResponseSchema.parse((await login(t.server, user.email, password)).body).tokens;
+    const b = AuthResponseSchema.parse((await login(t.server, user.email, password)).body).tokens;
+
+    await request(t.server)
+      .post('/auth/logout-all')
+      .set('Authorization', `Bearer ${a.accessToken}`)
+      .expect(204);
+    expect((await refresh(t.server, a.refreshToken)).status).toBe(401);
+    expect((await refresh(t.server, b.refreshToken)).status).toBe(401);
+    expect(await authEvents(user.id)).toContain('logout_all');
+  });
+});
+
+describe('protected routes', () => {
+  it('AUTH-12 rejects missing, malformed, expired, foreign-key and alg:none tokens with 401', async () => {
+    const { user, tokens } = await registerUser(t.server);
+    const claims = { sid: randomUUID(), role: 'user' };
+
+    const foreignKey = generateKeyPairSync('ed25519').privateKey;
+    const signedByOtherKey = await new SignJWT(claims)
+      .setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt' })
+      .setSubject(user.id)
+      .setIssuer('drone-platform-api')
+      .setAudience('drone-platform')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .setJti(randomUUID())
+      .sign(foreignKey);
+
+    const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const algNone = `${b64({ alg: 'none', typ: 'at+jwt' })}.${b64({
+      ...claims,
+      sub: user.id,
+      iss: 'drone-platform-api',
+      aud: 'drone-platform',
+      iat: now,
+      exp: now + 300,
+      jti: randomUUID(),
+    })}.`;
+
+    // Signed with the app's real key but with one wrong claim: proves each claim is actually checked.
+    const realKey = createPrivateKey(process.env.JWT_PRIVATE_KEY ?? '');
+    const withRealKey = (opts: { iss?: string; aud?: string; typ?: string }) =>
+      new SignJWT(claims)
+        .setProtectedHeader({ alg: 'EdDSA', typ: opts.typ ?? 'at+jwt' })
+        .setSubject(user.id)
+        .setIssuer(opts.iss ?? 'drone-platform-api')
+        .setAudience(opts.aud ?? 'drone-platform')
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .setJti(randomUUID())
+        .sign(realKey);
+    // Sanity check: the helper's defaults produce a token the API accepts.
+    await request(t.server)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${await withRealKey({})}`)
+      .expect(200);
+
+    const cases: [string, string | undefined][] = [
+      ['missing', undefined],
+      ['malformed', 'Bearer not.a.jwt'],
+      ['wrong scheme', `Basic ${tokens.accessToken}`],
+      ['other key', `Bearer ${signedByOtherKey}`],
+      ['alg none', `Bearer ${algNone}`],
+      ['wrong issuer', `Bearer ${await withRealKey({ iss: 'https://evil.example' })}`],
+      ['wrong audience', `Bearer ${await withRealKey({ aud: 'another-api' })}`],
+      ['wrong type (ID token)', `Bearer ${await withRealKey({ typ: 'JWT' })}`],
+    ];
+    for (const [label, header] of cases) {
+      const req = request(t.server).get('/auth/me');
+      const res = await (header ? req.set('Authorization', header) : req);
+      expect({ label, status: res.status }).toEqual({ label, status: 401 });
+      expectError(res.body, 401);
+    }
+
+    travel(16 * 60_000); // past the 15-minute access token lifetime (plus 30 s tolerance)
+    const expired = await request(t.server)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${tokens.accessToken}`);
+    expect(expired.status).toBe(401);
+  });
+
+  it('AUTH-13 GET /auth/me returns the caller and nobody else', async () => {
+    const alice = await registerUser(t.server, { displayName: 'Alice' });
+    const bob = await registerUser(t.server, { displayName: 'Bob' });
+
+    const meA = await request(t.server)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${alice.tokens.accessToken}`)
+      .expect(200);
+    const meB = await request(t.server)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${bob.tokens.accessToken}`)
+      .expect(200);
+    expect(UserSchema.parse(meA.body).id).toBe(alice.user.id);
+    expect(UserSchema.parse(meB.body).id).toBe(bob.user.id);
+  });
+});

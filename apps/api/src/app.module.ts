@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
+import { AuthModule } from './auth/auth.module.js';
 import { validationError } from './common/errors.js';
 import { HttpErrorFilter } from './common/http-error.filter.js';
 import { validateEnv } from './config/env.js';
@@ -16,6 +17,7 @@ import { TelemetryModule } from './telemetry/telemetry.module.js';
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     DatabaseModule,
+    AuthModule,
     TelemetryModule,
   ],
   controllers: [HealthController],

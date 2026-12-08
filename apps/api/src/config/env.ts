@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'node:crypto';
 import { z } from 'zod';
 
 const intFromEnv = (min: number, max: number, fallback: number) =>
@@ -13,6 +14,21 @@ function isCanonicalOrigin(value: string): boolean {
     return false;
   }
 }
+
+/** PEM from env; accepts literal "\n" sequences, which is how multi-line values usually arrive in env vars. */
+const ed25519PrivateKeyPem = z
+  .string()
+  .transform((v) => v.replace(/\\n/g, '\n').trim())
+  .refine(
+    (pem) => {
+      try {
+        return createPrivateKey(pem).asymmetricKeyType === 'ed25519';
+      } catch {
+        return false;
+      }
+    },
+    { error: 'must be an Ed25519 private key in PEM (PKCS#8) format; see `pnpm keys:generate`' },
+  );
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -44,6 +60,15 @@ export const envSchema = z.object({
   TELEMETRY_RETENTION_DAYS: intFromEnv(1, 3650, 30),
   /** How long partition DDL waits for a table lock before giving up, so it never queues other queries behind it. */
   TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: intFromEnv(100, 60_000, 5_000),
+
+  JWT_PRIVATE_KEY: ed25519PrivateKeyPem,
+  JWT_ISSUER: z.string().min(1).default('drone-platform-api'),
+  JWT_AUDIENCE: z.string().min(1).default('drone-platform'),
+  ACCESS_TOKEN_TTL_SECONDS: intFromEnv(60, 3600, 900),
+  REFRESH_IDLE_DAYS: intFromEnv(1, 90, 7),
+  SESSION_ABSOLUTE_DAYS: intFromEnv(1, 365, 30),
+  /** Requests per minute per IP on /auth/* routes. */
+  AUTH_RATE_LIMIT_PER_MINUTE: intFromEnv(1, 10_000, 10),
 });
 
 export type Env = z.infer<typeof envSchema>;
