@@ -40,3 +40,28 @@ tooling.
 - ESM means `.js` extensions in relative imports and a few tools needing config. I accept that.
 - Shared package must be built before dependants typecheck; Turborepo's `^build` dependency handles it.
 - I own the (small) Zod/Nest glue code instead of depending on a library that lags Nest releases.
+
+## Update 2026-12-08: Zod and NestJS (see ADR-002)
+
+**What I assumed on 2026-12-05.** Using Zod for request validation and OpenAPI in NestJS needs a third-party bridge.
+The usual one, `nestjs-zod`, declares support only up to NestJS 11. My concern was being stuck between three bad
+options in week 2: pin NestJS to an older major version, force-install a library outside its declared support, or
+write and maintain my own bridge (validation pipe, OpenAPI conversion, response serialisation). I expected the
+third, and wrote "I own the (small) Zod/Nest glue code" above.
+
+**What I found on 2026-12-08.** NestJS 12 supports [Standard Schema](https://standardschema.dev), a shared interface
+that Zod 4 implements, natively:
+
+- `@Body({ schema })`, `@Query({ schema })` and friends, validated by the built-in `StandardSchemaValidationPipe`.
+- `@SerializeOptions({ schema })` with `StandardSchemaSerializerInterceptor` for responses.
+- `@nestjs/swagger` 12 converts these schemas to OpenAPI through Zod's `~standard.jsonSchema` hook. Evidence so far:
+  I read the converter in `@nestjs/swagger` 12.1.3's source, and Zod 4.6.7 produces OpenAPI 3.0 schemas through that
+  hook. End-to-end proof is the DOC-01 test in the week 2 spec.
+
+**What changed.** The gap no longer exists. No bridge library and no glue code for API contracts: the framework does
+it. The only Zod/Nest glue I still own is the ~20-line env validation hook in `apps/api/src/config/env.ts`. ADR-002
+records the resulting decision. The last consequence above is therefore much smaller than I expected.
+
+**Lesson.** I made the original call from the library's declared peer dependencies, which was right as a warning
+sign. Checking what the new framework version itself shipped before planning around the gap would have saved a
+detour.
