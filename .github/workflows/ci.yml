@@ -41,6 +41,10 @@ jobs:
       - name: Migrations match schema
         run: pnpm --filter @drone/api db:check
 
+      # Fails if the API changed without regenerating the committed openapi.json.
+      - name: OpenAPI document up to date
+        run: pnpm --filter @drone/api openapi:check
+
       # Testcontainers starts Postgres in Docker, which GitHub's Ubuntu runners provide.
       - name: API integration tests (Postgres)
         run: pnpm --filter @drone/api test:int
