@@ -35,3 +35,6 @@ coverage/
 drone-platform-project-brief.md
 drone-platform-tracker.xlsx
 private/
+
+# Temporary worktrees created for independent reviews
+.claude/worktrees/
