@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { boundedText } from './text.js';
 
 export const CreateDroneRequestSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  model: z.string().trim().min(1).max(100),
+  name: boundedText(1, 100, { trim: true }),
+  model: boundedText(1, 100, { trim: true }),
   /** MAVLink system ID (1–255), used to map incoming telemetry to this drone. */
   mavlinkSystemId: z.int().min(1).max(255),
 });
