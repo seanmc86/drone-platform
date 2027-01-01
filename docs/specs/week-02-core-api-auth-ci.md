@@ -414,6 +414,10 @@ it.
 | AUTH-25 | Login failures older than the 24-hour window are forgotten; recent ones keep counting, with no lock before five                                                                                  |
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                                                                        |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                                                                            |
+| DRN-03  | A duplicate drone name for the same owner → 409                                                                                                                                                  |
+| DRN-04  | Drone routes without a token → 401                                                                                                                                                               |
+| DRN-05  | A NUL character in a drone name or model → 400 (Postgres text can't store it)                                                                                                                    |
+| DRN-06  | A valid access token whose user was deleted → 401 on create, not 500                                                                                                                             |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                                                                            |
 | HLTH-03 | CORS headers are set on a 413 from the body parser, and its body matches `ErrorResponse`                                                                                                         |
 | HLTH-04 | Outside production the CSP has no `upgrade-insecure-requests`                                                                                                                                    |

@@ -1,4 +1,13 @@
-import { Body, ConflictException, Controller, Get, HttpStatus, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  HttpStatus,
+  Inject,
+  Post,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { desc, eq } from 'drizzle-orm';
 import {
@@ -10,7 +19,7 @@ import {
   DroneSchema,
 } from '@drone/shared';
 import { CurrentUser, type Principal } from '../auth/decorators.js';
-import { PG_UNIQUE_VIOLATION, pgErrorCode } from '../common/errors.js';
+import { PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION, pgErrorCode } from '../common/errors.js';
 import { Errors, Returns } from '../common/returns.decorator.js';
 import { type Database, DB } from '../db/database.js';
 import { drones } from '../db/schema/index.js';
@@ -53,6 +62,10 @@ export class DronesController {
     } catch (error) {
       if (pgErrorCode(error) === PG_UNIQUE_VIOLATION) {
         throw new ConflictException('You already have a drone with this name');
+      }
+      // A valid access token can outlive its user (tokens are stateless, up to 15 minutes): the owner FK fails.
+      if (pgErrorCode(error) === PG_FOREIGN_KEY_VIOLATION) {
+        throw new UnauthorizedException('Invalid or expired access token');
       }
       throw error;
     }

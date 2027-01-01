@@ -1,4 +1,5 @@
 import { DroneListSchema, DroneSchema } from '@drone/shared';
+import pg from 'pg';
 import request from 'supertest';
 import { bootTestApp, type TestApp } from '../support/app.js';
 import { expectError, registerUser } from '../support/http.js';
@@ -55,5 +56,33 @@ describe('drones', () => {
 
   it('DRN-04 drones require authentication', async () => {
     expectError((await request(t.server).get('/drones').expect(401)).body, 401);
+  });
+
+  it.each(['name', 'model'] as const)(
+    'DRN-05 a NUL character in %s is a 400, not a 500',
+    async (field) => {
+      const { tokens } = await registerUser(t.server);
+      const res = await request(t.server)
+        .post('/drones')
+        .set('Authorization', `Bearer ${tokens.accessToken}`)
+        .send({ ...drone, [field]: 'a\0b' });
+      expect(res.status).toBe(400);
+      expectError(res.body, 400);
+    },
+  );
+
+  it('DRN-06 a valid token for a deleted user gets 401 on create, not a 500', async () => {
+    const { user, tokens } = await registerUser(t.server);
+    const db = new pg.Client({ connectionString: t.databaseUrl });
+    await db.connect();
+    await db.query('DELETE FROM users WHERE id = $1', [user.id]);
+    await db.end();
+
+    const res = await request(t.server)
+      .post('/drones')
+      .set('Authorization', `Bearer ${tokens.accessToken}`)
+      .send(drone);
+    expect(res.status).toBe(401);
+    expectError(res.body, 401);
   });
 });
