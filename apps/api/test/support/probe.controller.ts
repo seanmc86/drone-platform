@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, HttpStatus, Post } from '@nestjs/common';
 import { z } from 'zod';
+import { Public } from '../../src/auth/decorators.js';
 import { Returns } from '../../src/common/returns.decorator.js';
 
 /**
@@ -13,6 +14,7 @@ const ProbeRequestSchema = z.object({
 });
 const ProbeResponseSchema = z.object({ count: z.number(), name: z.string() });
 
+@Public() // the global AuthGuard would otherwise answer 401 before these routes run
 @Controller('__probe')
 export class ProbeController {
   @Post('validate')
