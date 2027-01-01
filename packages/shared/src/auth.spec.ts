@@ -31,6 +31,10 @@ describe('RegisterRequestSchema', () => {
     expect(parse('x'.repeat(128))).toBe(true);
   });
 
+  it('rejects a NUL character in the display name', () => {
+    expect(RegisterRequestSchema.safeParse({ ...valid, displayName: 'a\0b' }).success).toBe(false);
+  });
+
   it('rejects invalid emails', () => {
     expect(RegisterRequestSchema.safeParse({ ...valid, email: 'not-an-email' }).success).toBe(
       false,

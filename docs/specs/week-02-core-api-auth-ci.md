@@ -409,11 +409,16 @@ it.
 | AUTH-19 | 12 parallel wrong-password logins for one email → exactly five are evaluated (401) and seven refused (429); the lock is set with the count                                                       |
 | AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                                                                      |
 | AUTH-21 | `logout-all` called at once from several sessions of one user → no 5xx, no deadlock; every session ends                                                                                          |
+| AUTH-22 | A NUL character in the display name at registration → 400 (Postgres text can't store it)                                                                                                         |
 | AUTH-23 | Logout with a token of an already revoked session → 204, and the original `revoked_at` and reason are unchanged                                                                                  |
 | AUTH-24 | A password change after the session began ends its refresh tokens (401)                                                                                                                          |
 | AUTH-25 | Login failures older than the 24-hour window are forgotten; recent ones keep counting, with no lock before five                                                                                  |
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                                                                        |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                                                                            |
+| DRN-03  | A duplicate drone name for the same owner → 409                                                                                                                                                  |
+| DRN-04  | Drone routes without a token → 401                                                                                                                                                               |
+| DRN-05  | A NUL character in a drone name or model → 400 (Postgres text can't store it)                                                                                                                    |
+| DRN-06  | A valid access token whose user was deleted → 401 on create, not 500                                                                                                                             |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                                                                            |
 | HLTH-03 | CORS headers are set on a 413 from the body parser, and its body matches `ErrorResponse`                                                                                                         |
 | HLTH-04 | Outside production the CSP has no `upgrade-insecure-requests`                                                                                                                                    |

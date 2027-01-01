@@ -24,3 +24,10 @@ export function boundedText(min: number, max: number, options: { trim?: boolean 
       .refine((value) => codePointLength(value) <= max, { error: tooLong })
   );
 }
+
+/** Postgres text can't store NUL (U+0000): it would surface as a 500 at insert time, so reject it up front. */
+export const noNul = (value: string) => !value.includes('\0');
+
+/** A trimmed, non-empty display string of at most 100 code points that Postgres can store. */
+export const labelSchema = () =>
+  boundedText(1, 100, { trim: true }).refine(noNul, { error: 'Must not contain NUL characters' });
