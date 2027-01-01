@@ -19,4 +19,4 @@
 - Automated (Copilot) review (findings and how resolved; filled in after it runs):
 
 - [ ] The spec lists failure and abuse cases for this change, and each has a test
-- [ ] Adversarial checklist applied (concurrency, sequence, hostile input, lifecycle, failure, framework behaviour)
+- [ ] Every item of the adversarial checklist in `docs/engineering/review-guidelines.md` was considered (skipped ones are noted above as not applicable)

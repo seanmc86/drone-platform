@@ -41,7 +41,8 @@ For each new endpoint, module or job, ask:
   in what order are they taken? Is a check-then-act sequence done in one atomic statement or under a lock?
 - **Sequence.** What if calls arrive out of order, or a step is replayed late (A, B, C, then A again)?
 - **Hostile input.** Unicode beyond the BMP (emoji), NUL characters, CRLF, very long or empty values, case differences,
-  repeated separators. Lengths count characters, not UTF-16 units. Will the database accept what validation accepted?
+  repeated separators. Lengths are counted in Unicode code points (what JSON Schema's `maxLength` counts): not UTF-16 units, and not grapheme
+  clusters. Will the database accept what validation accepted?
 - **Lifecycle.** What eventually deletes this data? Every table, counter and buffer that grows needs an owner for its
   cleanup, or a written decision to defer it.
 - **Failure.** What happens when a dependency restarts or errors: the database pool (an `error` event with no listener

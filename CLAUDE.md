@@ -24,7 +24,7 @@ Read this first. It is the shared context for any Claude session (VS Code, CLI, 
 
 ## Before opening a pull request
 
-- Every spec has a "failure and abuse cases" section (concurrency, replay, hostile input, lifecycle, failure), with
+- From week 3 on, every spec has a "failure and abuse cases" section (concurrency, replay, hostile input, lifecycle, failure), with
   scenario IDs and tests like any other scenario.
 - Every branch gets a review from a **new subagent** (fresh context: it sees only the diff, the spec and the checklist
   in `docs/engineering/review-guidelines.md`) before its PR is opened. Report it in the PR description under
