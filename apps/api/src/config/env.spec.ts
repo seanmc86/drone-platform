@@ -10,6 +10,7 @@ describe('validateEnv', () => {
       PORT: 3000,
       DB_POOL_MAX: 10,
       TELEMETRY_RETENTION_DAYS: 30,
+      TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: 5000,
       TELEMETRY_PARTITION_MAINTENANCE: true,
     });
   });

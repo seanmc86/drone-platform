@@ -38,6 +38,11 @@ export function parsePartitionDay(name: string): Date | null {
   return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
 }
 
+/** Data older than this instant is past retention: the start of the oldest kept UTC day. */
+export function retentionCutoff(now: Date, retentionDays: number): Date {
+  return new Date(startOfUtcDay(now).getTime() - retentionDays * DAY_MS);
+}
+
 /**
  * Partitions for today through today + premakeDays that don't exist yet, and managed partitions whose whole day
  * is older than the retention window. With retentionDays = 30 on 2026-12-31, the oldest kept day is 2026-12-01.
@@ -60,7 +65,7 @@ export function planPartitions(opts: {
     }
   }
 
-  const oldestKept = new Date(today.getTime() - opts.retentionDays * DAY_MS);
+  const oldestKept = retentionCutoff(opts.now, opts.retentionDays);
   const drop = opts.existing
     .filter((name) => {
       const day = parsePartitionDay(name);

@@ -15,6 +15,8 @@ export const envSchema = z.object({
   TELEMETRY_PARTITION_MAINTENANCE: z.stringbool().default(true),
   TELEMETRY_PARTITION_PREMAKE_DAYS: intFromEnv(1, 60, 7),
   TELEMETRY_RETENTION_DAYS: intFromEnv(1, 3650, 30),
+  /** How long partition DDL waits for a table lock before giving up, so it never queues other queries behind it. */
+  TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: intFromEnv(100, 60_000, 5_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

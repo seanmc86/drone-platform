@@ -1,4 +1,4 @@
-import { Global, Inject, Module, type OnApplicationShutdown } from '@nestjs/common';
+import { Global, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { type Env } from '../config/env.js';
@@ -15,6 +15,9 @@ import { createDatabase, createPool, DB, PG_POOL } from './database.js';
           connectionString: config.get('DATABASE_URL', { infer: true }),
           max: config.get('DB_POOL_MAX', { infer: true }),
           statementTimeoutMs: config.get('DB_STATEMENT_TIMEOUT_MS', { infer: true }),
+          onError: (error) => {
+            new Logger('DatabasePool').error(`Idle client error: ${error.message}`);
+          },
         }),
     },
     { provide: DB, inject: [PG_POOL], useFactory: createDatabase },

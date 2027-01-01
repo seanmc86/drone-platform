@@ -3,6 +3,7 @@
  */
 import { type ConfigService } from '@nestjs/config';
 import { eq, sql } from 'drizzle-orm';
+import { getTableConfig } from 'drizzle-orm/pg-core';
 import { type Pool } from 'pg';
 import { type Env } from '../../src/config/env.js';
 import { createDatabase, createPool, type Database } from '../../src/db/database.js';
@@ -37,6 +38,7 @@ function maintenance(overrides: Partial<Env> = {}): PartitionMaintenanceService 
   const values: Partial<Env> = {
     TELEMETRY_PARTITION_PREMAKE_DAYS: 2,
     TELEMETRY_RETENTION_DAYS: 30,
+    TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: 5_000,
     ...overrides,
   };
   const config = { get: (key: keyof Env) => values[key] } as unknown as ConfigService<Env, true>;
@@ -128,9 +130,10 @@ describe('database', () => {
   });
 
   it('DB-03 deleting a user cascades to drones, flights, telemetry and sessions', async () => {
-    await maintenance().run();
+    const now = new Date(); // one clock read, so a run that straddles UTC midnight can't disagree with itself
+    await maintenance().run(now);
     const { user, drone, flight } = await createFlight('cascade@example.com');
-    await db.insert(telemetryPoints).values(telemetry(flight.id, new Date(), 1));
+    await db.insert(telemetryPoints).values(telemetry(flight.id, now, 1));
     const session = one(
       await db
         .insert(sessions)
@@ -157,9 +160,9 @@ describe('database', () => {
   });
 
   it('DB-04 telemetry lands in its daily partition, or DEFAULT when no partition exists', async () => {
-    await maintenance().run();
-    const { flight } = await createFlight('partition@example.com');
     const now = new Date();
+    await maintenance().run(now);
+    const { flight } = await createFlight('partition@example.com');
     await db.insert(telemetryPoints).values(telemetry(flight.id, now, 1));
     await db
       .insert(telemetryPoints)
@@ -171,9 +174,10 @@ describe('database', () => {
   });
 
   it('DB-05 the same (flight_id, ts, seq) inserted twice with ON CONFLICT DO NOTHING stores one row', async () => {
-    await maintenance().run();
+    const now = new Date();
+    await maintenance().run(now);
     const { flight } = await createFlight('idempotent@example.com');
-    const row = telemetry(flight.id, new Date(), 42);
+    const row = telemetry(flight.id, now, 42);
     await db.insert(telemetryPoints).values(row).onConflictDoNothing();
     await db.insert(telemetryPoints).values(row).onConflictDoNothing();
     const rows = await db
@@ -183,8 +187,49 @@ describe('database', () => {
     expect(rows).toHaveLength(1);
   });
 
+  it('DB-08 the TypeScript telemetry columns match the migrated table', async () => {
+    // drizzle-kit can't see this partitioned table (ADR-004), so this is the only check that its declaration
+    // and the hand-written migration agree.
+    const declared = getTableConfig(telemetryPoints).columns.map((c) => ({
+      name: c.name,
+      type: c.getSQLType(),
+      nullable: !c.notNull,
+    }));
+    const actual = await db.execute<{ name: string; type: string; nullable: boolean }>(
+      sql`SELECT column_name AS name, data_type AS type, is_nullable = 'YES' AS nullable
+          FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'telemetry_points'`,
+    );
+    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+    expect(declared.toSorted(byName)).toEqual(actual.rows.toSorted(byName));
+  });
+
+  it('DB-09 an idle connection lost to a database restart is logged and does not crash the process', async () => {
+    const errors: Error[] = [];
+    const local = createPool({
+      connectionString: await createTestDatabase(),
+      max: 2,
+      statementTimeoutMs: 10_000,
+      onError: (error) => {
+        errors.push(error);
+      },
+    });
+    try {
+      const { rows } = await local.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      // Kill that now-idle backend from outside, as a Postgres restart or failover would.
+      await pool.query('SELECT pg_terminate_backend($1)', [rows[0]?.pid]);
+      // The pool emits 'error' asynchronously; without a listener this would throw and end the test run.
+      await vi.waitFor(() => {
+        expect(errors.length).toBeGreaterThan(0);
+      });
+      await expect(local.query('SELECT 1 AS ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] });
+    } finally {
+      await local.end();
+    }
+  });
+
   describe('DB-06 partition maintenance', () => {
-    it('creates partitions ahead and drops ones past retention', async () => {
+    it('DB-06 creates partitions ahead and drops ones past retention', async () => {
       // Pretend the job last ran 40 days ago, leaving old partitions behind.
       const old = await maintenance().run(new Date(Date.now() - 40 * 86_400_000));
       expect(old.created).toHaveLength(3);
@@ -203,12 +248,81 @@ describe('database', () => {
       expect(existing).toContain('telemetry_points_default');
     });
 
-    it('is single-flight across instances: skips while another holds the advisory lock', async () => {
+    it('DB-10 one failing step does not block the rest, and is reported', async () => {
+      // A row already in DEFAULT for day +4 makes Postgres refuse to create that day's partition.
+      const now = new Date();
+      const blocked = new Date(now.getTime() + 4 * 86_400_000);
+      const { flight } = await createFlight('default-block@example.com');
+      await db.insert(telemetryPoints).values(telemetry(flight.id, blocked, 900));
+      try {
+        const result = await maintenance({ TELEMETRY_PARTITION_PREMAKE_DAYS: 5 }).run(now);
+
+        const day = (offset: number) =>
+          `telemetry_points_p${new Date(now.getTime() + offset * 86_400_000)
+            .toISOString()
+            .slice(0, 10)
+            .replaceAll('-', '')}`;
+        expect(result.failed).toHaveLength(1);
+        expect(result.failed[0]).toContain(day(4));
+        expect(result.created).toEqual(expect.arrayContaining([day(3), day(5)]));
+        expect(result.created).not.toContain(day(4));
+        expect(result.defaultHasRows).toBe(true);
+      } finally {
+        await db.delete(telemetryPoints).where(eq(telemetryPoints.flightId, flight.id));
+      }
+    });
+
+    it('DB-11 gives up waiting for a table lock and does not leak the timeout into the pool', async () => {
+      const holder = await pool.connect();
+      try {
+        // A reader holding the table keeps partition DDL waiting for its exclusive lock on DEFAULT.
+        await holder.query('BEGIN');
+        await holder.query('SELECT count(*) FROM telemetry_points');
+        const started = Date.now();
+        const result = await maintenance({
+          TELEMETRY_PARTITION_PREMAKE_DAYS: 9,
+          TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS: 200,
+        }).run();
+
+        expect(result.failed.length).toBeGreaterThan(0);
+        expect(result.failed[0]).toMatch(/lock timeout/i);
+        expect(Date.now() - started).toBeLessThan(5_000);
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+      }
+      // SET LOCAL ended with its transaction: connections handed back to the pool have no timeout.
+      const { rows } = await pool.query<{ lock_timeout: string }>('SHOW lock_timeout');
+      expect(rows[0]?.lock_timeout).toBe('0');
+    });
+
+    it('DB-12 deletes rows past retention from DEFAULT and keeps newer ones', async () => {
+      const now = new Date();
+      const { flight } = await createFlight('prune@example.com');
+      await db
+        .insert(telemetryPoints)
+        .values([
+          telemetry(flight.id, new Date('2001-01-01T00:00:00Z'), 1),
+          telemetry(flight.id, new Date(now.getTime() + 30 * 86_400_000), 2),
+        ]);
+      try {
+        const result = await maintenance().run(now);
+
+        expect(result.prunedFromDefault).toBeGreaterThanOrEqual(1);
+        expect(await partitionOf(flight.id, 1)).toBeUndefined();
+        expect(await partitionOf(flight.id, 2)).toBe('telemetry_points_default');
+        expect(result.defaultHasRows).toBe(true);
+      } finally {
+        await db.delete(telemetryPoints).where(eq(telemetryPoints.flightId, flight.id));
+      }
+    });
+
+    it('DB-06 is single-flight across instances: skips while another holds the advisory lock', async () => {
       const other = await pool.connect();
       try {
         await other.query('SELECT pg_advisory_lock($1)', [0x7e1e_0001]);
         const result = await maintenance().run();
-        expect(result).toEqual({ skipped: true, created: [], dropped: [] });
+        expect(result).toMatchObject({ skipped: true, created: [], dropped: [], failed: [] });
       } finally {
         await other.query('SELECT pg_advisory_unlock($1)', [0x7e1e_0001]);
         other.release();

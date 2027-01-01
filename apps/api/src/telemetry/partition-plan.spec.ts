@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parsePartitionDay, partitionName, planPartitions } from './partition-plan.js';
+import {
+  parsePartitionDay,
+  partitionName,
+  planPartitions,
+  retentionCutoff,
+} from './partition-plan.js';
 
 const at = (iso: string) => new Date(iso);
 
@@ -71,5 +76,16 @@ describe('planPartitions', () => {
       'telemetry_points_p20261231',
       'telemetry_points_p20270101',
     ]);
+  });
+});
+
+describe('retentionCutoff', () => {
+  it('is the start of the oldest kept UTC day, whatever the time of day', () => {
+    expect(retentionCutoff(at('2026-12-31T23:59:59Z'), 30).toISOString()).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
+    expect(retentionCutoff(at('2026-12-31T00:00:00Z'), 30).toISOString()).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
   });
 });
