@@ -51,6 +51,14 @@ async function authEvents(userId: string): Promise<string[]> {
 }
 
 describe('registration', () => {
+  it('AUTH-22 a NUL character in the display name is a 400, not a 500', async () => {
+    const res = await request(t.server)
+      .post('/auth/register')
+      .send({ email: uniqueEmail(), password: STRONG_PASSWORD, displayName: 'a\0b' });
+    expect(res.status).toBe(400);
+    expectError(res.body, 400);
+  });
+
   it('AUTH-01 register returns 201 with tokens and no password data', async () => {
     const email = uniqueEmail();
     const res = await request(t.server)

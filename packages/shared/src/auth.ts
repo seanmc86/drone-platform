@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { boundedText } from './text.js';
+import { boundedText, labelSchema } from './text.js';
 
 /** Trimmed and lower-cased before validation, so " A@B.com " and "a@b.com" are the same account. */
 export const EmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -16,7 +16,7 @@ export const NewPasswordSchema = boundedText(PASSWORD_MIN_LENGTH, PASSWORD_MAX_L
 export const RegisterRequestSchema = z.object({
   email: EmailSchema,
   password: NewPasswordSchema,
-  displayName: boundedText(1, 100, { trim: true }),
+  displayName: labelSchema(),
 });
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 
