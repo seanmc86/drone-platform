@@ -14,8 +14,8 @@
     "test:int": "vitest run --config vitest.config.int.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
-    "openapi:generate": "nest build && node dist/openapi-cli.js",
-    "openapi:check": "pnpm openapi:generate && git diff --exit-code -- openapi.json",
+    "openapi:generate": "pnpm --filter @drone/shared build && nest build && node dist/openapi-cli.js",
+    "openapi:check": "pnpm openapi:generate && git ls-files --error-unmatch openapi.json > /dev/null && test -z \"$(git status --porcelain -- openapi.json)\"",
     "db:check": "drizzle-kit check && drizzle-kit generate && test -z \"$(git status --porcelain -- drizzle)\""
   },
   "devDependencies": {

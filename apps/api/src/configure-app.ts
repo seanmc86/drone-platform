@@ -13,17 +13,29 @@ export function configureApp(app: NestExpressApplication): void {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
 
   app.enableShutdownHooks();
-  app.use(helmet());
+  const isProduction = config.get('NODE_ENV', { infer: true }) === 'production';
+  // helmet's default CSP adds upgrade-insecure-requests, which makes Safari rewrite http://localhost to https
+  // and breaks /docs in development. Keep it in production, where everything is served over TLS.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: { 'upgrade-insecure-requests': isProduction ? [] : null },
+      },
+    }),
+  );
+
+  // CORS must be registered before the body parser: useBodyParser adds its middleware immediately, so a
+  // parser registered first would run (and could reject an oversized body) before CORS headers are set.
+  const origins = config.get('CORS_ORIGINS', { infer: true });
+  app.enableCors({ origin: origins.length ? origins : false, credentials: true });
   app.useBodyParser('json', { limit: '100kb' });
 
   // Behind the ALB, the client IP is in X-Forwarded-For; trust exactly one proxy hop, never arbitrary headers.
   if (config.get('TRUST_PROXY', { infer: true })) app.set('trust proxy', 1);
 
-  const origins = config.get('CORS_ORIGINS', { infer: true });
-  app.enableCors({ origin: origins.length ? origins : false, credentials: true });
-
   // Interactive docs at /docs and the raw document at /docs-json, outside production only.
-  if (config.get('NODE_ENV', { infer: true }) !== 'production') {
+  if (!isProduction) {
     SwaggerModule.setup('docs', app, () => buildOpenApiDocument(app));
   }
 }
