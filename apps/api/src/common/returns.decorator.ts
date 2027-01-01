@@ -2,7 +2,7 @@ import { applyDecorators, HttpCode, SerializeOptions } from '@nestjs/common';
 import { ApiResponse } from '@nestjs/swagger';
 import { STATUS_CODES } from 'node:http';
 import { ErrorResponseSchema } from '@drone/shared';
-import { type z } from 'zod';
+import { z } from 'zod';
 
 /**
  * Declares a route's success response once, for both runtime and docs (ADR-002):
@@ -11,6 +11,13 @@ import { type z } from 'zod';
  * - ApiResponse: the same schema documents the response in OpenAPI.
  */
 export function Returns(status: number, schema: z.ZodType, description?: string) {
+  // Nest's serializer validates each element of an array response against the schema, so a top-level array
+  // schema would reject valid responses. Wrap lists in an object (`{ items: [...] }`), as DroneListSchema does.
+  if (schema instanceof z.ZodArray) {
+    throw new TypeError(
+      '@Returns() needs an object schema: wrap lists, e.g. z.object({ items: z.array(...) })',
+    );
+  }
   return applyDecorators(
     HttpCode(status),
     SerializeOptions({ schema }),

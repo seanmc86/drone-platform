@@ -31,6 +31,24 @@ describe('validateEnv', () => {
     });
   });
 
+  it.each([
+    'https://app.example.com/',
+    'app.example.com',
+    'https://app.example.com/path',
+    'ftp://a.test',
+  ])('rejects CORS origin %s, which would never match a browser Origin header', (origin) => {
+    expect(() => validateEnv({ ...valid, CORS_ORIGINS: `http://ok.test,${origin}` })).toThrow(
+      /CORS_ORIGINS/,
+    );
+  });
+
+  it('accepts origins with ports and https', () => {
+    expect(
+      validateEnv({ ...valid, CORS_ORIGINS: 'https://app.example.com,http://localhost:3001' })
+        .CORS_ORIGINS,
+    ).toEqual(['https://app.example.com', 'http://localhost:3001']);
+  });
+
   it('reports every invalid variable at once', () => {
     expect(() => validateEnv({ PORT: 'abc' })).toThrow(/PORT[\s\S]*DATABASE_URL/);
   });
