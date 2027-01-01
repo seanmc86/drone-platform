@@ -263,8 +263,11 @@ product.
   idle expiry slides by 7 days.
 - **Reuse detection:** if an already-used token is presented, someone has a copy (theft or replay). The **whole session
   is revoked** (`revoked_reason = 'refresh_token_reuse'`), forcing a fresh login on every device holding that chain.
-  A short grace window (about 10 s) for the immediately previous token avoids false alarms when a client retries a
-  request whose response was lost. That's a deliberate, documented trade-off; Auth0 offers the same "leeway".
+  A short grace window (about 10 s) avoids false alarms when a client retries a request whose response was lost,
+  but only for the session's **most recently used** token. A retry inside the window gets a new token and nothing is
+  deleted; rotating a token retires its unused siblings. Replaying any older ancestor, or any token after the window,
+  revokes the session. Refresh runs under a row lock on the session, taken first, so concurrent refreshes can't
+  deadlock. That's a deliberate, documented trade-off; Auth0 offers the same "leeway".
 - **Logout** revokes the session. **Logout everywhere** revokes all the user's sessions. **A password change** revokes
   all sessions and stamps `password_changed_at`.
 - **Known trade-off:** an access token stays valid until it expires (at most 15 minutes) after logout, because routes
@@ -395,7 +398,13 @@ it.
 | AUTH-11 | Logout-all → every session's refresh token stops working                                                                                            |
 | AUTH-12 | Protected route without a token, with a malformed token, with an expired token, with a token signed by another key, and with `alg: none` → 401 each |
 | AUTH-13 | `GET /auth/me` with a valid token → current user only                                                                                               |
-| AUTH-14 | Rate limit: more than N auth requests per minute from one IP → 429                                                                                  |
+| AUTH-14 | Rate limit: more than N auth requests per minute from one IP, shared across all `/auth` endpoints and counting invalid-token requests → 429         |
+| AUTH-15 | Retry of the just-rotated token inside the grace window → 200 with a fresh token; the earlier successor still works (nothing is deleted)            |
+| AUTH-16 | Concurrent refreshes (same token; previous and current token) → no 5xx, no deadlock; every success leaves a usable session                          |
+| AUTH-17 | Replaying an older ancestor inside the grace window, or a retired sibling after it → 401 and the session is revoked                                 |
+| AUTH-18 | `logout-all` with the access token of an already revoked session → 401, sessions created later are untouched                                        |
+| AUTH-19 | Parallel wrong-password logins for one email are admitted one at a time; every recorded failure counts, and a count of 5+ always carries a lock     |
+| AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                         |
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                           |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                               |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                               |

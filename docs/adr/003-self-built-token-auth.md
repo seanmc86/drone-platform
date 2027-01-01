@@ -47,3 +47,19 @@ Option 1, built to these rules:
 - **Key rotation:** publish the new public key alongside the old one in the JWKS, switch signing to the new `kid`,
   and remove the old key after 15 minutes (one access-token lifetime). Not automated yet.
 - Rate-limit counters are in memory per instance. If week 5 introduces Redis, they move there.
+
+## Update 2027-01-01: refresh rotation after review
+
+The first version let any used token inside the 10-second window through, and deleted the unused successor when a
+retry arrived. Review found that this let a replayed older token (T0 after T0 → T1 → T2) obtain a valid token
+instead of revoking the session, that deleting history meant a later reuse of the deleted token went unnoticed, and
+that two concurrent refreshes could deadlock or invalidate a token that had just been returned.
+
+What changed: refresh locks the session row first and does everything under that lock. The grace window applies
+only to the session's most recently used token. A retry issues another token and deletes nothing; rotating a token
+marks its unused siblings used. The per-email login backoff is now serialised with a Postgres advisory lock (try-lock,
+so a flood against one email can't hold every pooled connection), and `logout-all` requires the caller's session to
+be active. The rate limiter runs before the auth guard and shares one budget across `/auth` endpoints.
+
+Not done yet: a scheduled cleanup of stale `login_attempts` rows and expired sessions with their token history. Both
+grow without bound today; it is its own small change.

@@ -4,6 +4,7 @@ import {
   ARGON2_OPTIONS,
   hashPassword,
   needsRehash,
+  parseBlocklist,
   passwordPolicyIssues,
   verifyPassword,
 } from './password.js';
@@ -50,5 +51,20 @@ describe('passwordPolicyIssues', () => {
 
   it('rejects a single repeated character', () => {
     expect(passwordPolicyIssues('z'.repeat(20), context)[0]?.message).toMatch(/repeated/);
+  });
+
+  it('also rejects repeated newlines and repeated emoji', () => {
+    expect(passwordPolicyIssues('\n'.repeat(20), context)[0]?.message).toMatch(/repeated/);
+    expect(passwordPolicyIssues('😀'.repeat(20), context)[0]?.message).toMatch(/repeated/);
+    expect(passwordPolicyIssues('😀😁'.repeat(10), context)).toEqual([]);
+  });
+});
+
+describe('parseBlocklist', () => {
+  it('gives the same entries for LF and CRLF files and skips comments and blanks', () => {
+    const lf = '# comment\npassword\n\nqwerty\n';
+    const crlf = lf.replaceAll('\n', '\r\n');
+    expect([...parseBlocklist(crlf)]).toEqual(['password', 'qwerty']);
+    expect(parseBlocklist(crlf)).toEqual(parseBlocklist(lf));
   });
 });

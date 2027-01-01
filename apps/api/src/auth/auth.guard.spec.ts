@@ -67,7 +67,8 @@ describe('AuthGuard', () => {
 describe('bearerToken', () => {
   it.each([
     ['Bearer abc.def-ghi_jkl', 'abc.def-ghi_jkl'],
-    ['bearer abc', undefined],
+    ['bearer abc', 'abc'],
+    ['BEARER   abc', 'abc'],
     ['Bearer', undefined],
     ['Bearer a b', undefined],
     ['Basic abc', undefined],

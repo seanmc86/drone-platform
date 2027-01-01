@@ -185,8 +185,8 @@ describe('refresh tokens', () => {
     expect(await authEvents(user.id)).toContain('refresh_reuse');
   });
 
-  it('AUTH-15 a retry within the grace window gets a fresh token instead of revoking', async () => {
-    const { tokens: original } = await registerUser(t.server);
+  it('AUTH-15 a retry within the grace window gets a fresh token and supersedes nothing', async () => {
+    const { user, tokens: original } = await registerUser(t.server);
     const lost = AuthResponseSchema.parse(
       (await refresh(t.server, original.refreshToken)).body,
     ).tokens; // pretend this response never reached the client
@@ -195,8 +195,68 @@ describe('refresh tokens', () => {
     expect(retry.status).toBe(200);
     const fresh = AuthResponseSchema.parse(retry.body).tokens;
 
-    expect((await refresh(t.server, lost.refreshToken)).status).toBe(401); // superseded
-    expect((await refresh(t.server, fresh.refreshToken)).status).toBe(200); // session still alive
+    // Both successors work: a response that did reach the client is never invalidated by a retry.
+    expect((await refresh(t.server, lost.refreshToken)).status).toBe(200);
+    // ...but rotating one retires its sibling, which is then only forgiven inside the grace window.
+    travel(11_000);
+    expect((await refresh(t.server, fresh.refreshToken)).status).toBe(401);
+    expect(await authEvents(user.id)).toContain('refresh_reuse');
+  });
+
+  it('AUTH-16 concurrent refreshes never deadlock or fail, and every success leaves a usable session', async () => {
+    const { tokens } = await registerUser(t.server);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => refresh(t.server, tokens.refreshToken)),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array.from({ length: 6 }, () => 200));
+
+    // Any of the tokens handed out still works (each response could have arrived last).
+    const issued = results.map((r) => AuthResponseSchema.parse(r.body).tokens.refreshToken);
+    expect(new Set(issued).size).toBe(6);
+    expect((await refresh(t.server, issued[3] ?? '')).status).toBe(200);
+  });
+
+  it('AUTH-16 a retry of the previous token racing the current token never returns a server error', async () => {
+    const { tokens: original } = await registerUser(t.server);
+    const current = AuthResponseSchema.parse(
+      (await refresh(t.server, original.refreshToken)).body,
+    ).tokens;
+
+    const results = await Promise.all([
+      refresh(t.server, original.refreshToken),
+      refresh(t.server, current.refreshToken),
+      refresh(t.server, original.refreshToken),
+      refresh(t.server, current.refreshToken),
+    ]);
+    for (const r of results) expect([200, 401]).toContain(r.status);
+  });
+
+  it('AUTH-17 replaying an older ancestor inside the grace window revokes the session', async () => {
+    const { user, tokens: t0 } = await registerUser(t.server);
+    const t1 = AuthResponseSchema.parse((await refresh(t.server, t0.refreshToken)).body).tokens;
+    const t2 = AuthResponseSchema.parse((await refresh(t.server, t1.refreshToken)).body).tokens;
+
+    // T0 is within 10 s but is no longer the most recently used token: that is reuse, not a lost response.
+    expect((await refresh(t.server, t0.refreshToken)).status).toBe(401);
+    expect((await refresh(t.server, t2.refreshToken)).status).toBe(401);
+    const session = await db.query<{ revoked_reason: string }>(
+      'SELECT revoked_reason FROM sessions WHERE user_id = $1',
+      [user.id],
+    );
+    expect(session.rows[0]?.revoked_reason).toBe('refresh_token_reuse');
+  });
+
+  it('AUTH-17 a grace retry keeps the history: a superseded token, used late, still revokes the session', async () => {
+    const { tokens: a } = await registerUser(t.server);
+    const b = AuthResponseSchema.parse((await refresh(t.server, a.refreshToken)).body).tokens;
+    // Someone replays A inside the window and gets C; B (held by the real client) must not be deleted.
+    const c = AuthResponseSchema.parse((await refresh(t.server, a.refreshToken)).body).tokens;
+    const d = AuthResponseSchema.parse((await refresh(t.server, c.refreshToken)).body).tokens;
+
+    travel(11_000);
+    // B was retired when C rotated. Presenting it now is reuse, so the session (and D) must die.
+    expect((await refresh(t.server, b.refreshToken)).status).toBe(401);
+    expect((await refresh(t.server, d.refreshToken)).status).toBe(401);
   });
 
   it('AUTH-09 unknown and expired refresh tokens return 401', async () => {
@@ -236,6 +296,28 @@ describe('logout', () => {
     expect((await refresh(t.server, a.refreshToken)).status).toBe(401);
     expect((await refresh(t.server, b.refreshToken)).status).toBe(401);
     expect(await authEvents(user.id)).toContain('logout_all');
+  });
+});
+
+describe('logout-all from a dead session', () => {
+  it('AUTH-18 an access token from a revoked session cannot revoke sessions created later', async () => {
+    const { user, password } = await registerUser(t.server);
+    const stolen = AuthResponseSchema.parse(
+      (await login(t.server, user.email, password)).body,
+    ).tokens;
+    await request(t.server)
+      .post('/auth/logout')
+      .send({ refreshToken: stolen.refreshToken })
+      .expect(204);
+
+    const recovered = AuthResponseSchema.parse(
+      (await login(t.server, user.email, password)).body,
+    ).tokens;
+    const res = await request(t.server)
+      .post('/auth/logout-all')
+      .set('Authorization', `Bearer ${stolen.accessToken}`);
+    expect(res.status).toBe(401);
+    expect((await refresh(t.server, recovered.refreshToken)).status).toBe(200);
   });
 });
 
@@ -323,5 +405,45 @@ describe('protected routes', () => {
       .expect(200);
     expect(UserSchema.parse(meA.body).id).toBe(alice.user.id);
     expect(UserSchema.parse(meB.body).id).toBe(bob.user.id);
+  });
+
+  it('AUTH-20 the Bearer scheme is case-insensitive and tolerates repeated spaces', async () => {
+    const { tokens } = await registerUser(t.server);
+    for (const header of [
+      `bearer ${tokens.accessToken}`,
+      `BEARER ${tokens.accessToken}`,
+      `Bearer   ${tokens.accessToken}`,
+    ]) {
+      const res = await request(t.server).get('/auth/me').set('Authorization', header);
+      expect({ header: header.slice(0, 9), status: res.status }).toEqual({
+        header: header.slice(0, 9),
+        status: 200,
+      });
+    }
+  });
+});
+
+describe('concurrent logins', () => {
+  it('AUTH-19 parallel wrong guesses are all counted, and the lock matches the count', async () => {
+    const { user } = await registerUser(t.server);
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => login(t.server, user.email, 'wrong password attempt')),
+    );
+    const statuses = results.map((r) => r.status);
+    for (const status of statuses) expect([401, 429]).toContain(status);
+
+    // Attempts that lost the per-email lock are rejected without being counted; every 401 was recorded.
+    const rejected = statuses.filter((s) => s === 401).length;
+    const row = await db.query<{ failed_count: number; locked_until: Date | null }>(
+      `SELECT failed_count, locked_until FROM login_attempts
+        WHERE email_hash = sha256(convert_to($1, 'UTF8'))`,
+      [user.email],
+    );
+    expect(row.rows[0]?.failed_count).toBe(rejected);
+    // Guesses are admitted one at a time, so a burst of 12 can't all be evaluated before the lock applies.
+    expect(rejected).toBeGreaterThan(0);
+    expect(rejected).toBeLessThan(12);
+    // A failure count of 5 or more must always carry a lock: the deadline is written with the count.
+    expect(row.rows[0]?.locked_until !== null).toBe(rejected >= 5);
   });
 });

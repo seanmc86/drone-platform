@@ -51,6 +51,7 @@ export class AuthGuard implements CanActivate {
 
 export function bearerToken(header: string | string[] | undefined): string | undefined {
   if (typeof header !== 'string') return undefined;
-  const match = /^Bearer ([A-Za-z0-9\-_.]+)$/.exec(header);
+  // RFC 9110: the scheme is case-insensitive and is separated from the credentials by one or more spaces.
+  const match = /^Bearer +([A-Za-z0-9\-_.]+)$/i.exec(header);
   return match?.[1];
 }

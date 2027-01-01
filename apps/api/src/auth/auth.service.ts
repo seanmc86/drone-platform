@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, max, sql } from 'drizzle-orm';
 import {
   type AuthResponse,
   type AuthTokens,
@@ -43,6 +43,10 @@ type SessionRow = typeof sessions.$inferSelect;
 /** Outcome of a refresh attempt, decided inside the transaction and acted on after it commits. */
 type RefreshOutcome =
   { kind: 'ok'; response: AuthResponse } | { kind: 'invalid' } | { kind: 'reuse' };
+
+/** Decided inside the transaction and acted on after it commits, so failures are persisted. */
+type LoginOutcome =
+  { kind: 'ok'; response: AuthResponse } | { kind: 'invalid' } | { kind: 'throttled' };
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
 const INVALID_REFRESH = 'Invalid or expired refresh token';
@@ -94,28 +98,36 @@ export class AuthService {
     const now = new Date();
     const emailHash = sha256(input.email);
 
-    // Per-email backoff applies whether or not the account exists, so it can't reveal which emails do.
-    const [attempt] = await this.db
-      .select()
-      .from(loginAttempts)
-      .where(eq(loginAttempts.emailHash, emailHash));
-    if (attempt?.lockedUntil && attempt.lockedUntil > now) throw tooManyRequests();
+    const outcome = await this.db.transaction(async (tx): Promise<LoginOutcome> => {
+      // One attempt per email at a time, across instances: otherwise a burst of parallel guesses all sees
+      // "not locked" before any failure is recorded, and concurrent failures race on the lock deadline.
+      // try-lock (not wait) so a flood against one email can't pin every pooled connection waiting.
+      const locked = await tx.execute<{ ok: boolean }>(
+        sql`SELECT pg_try_advisory_xact_lock(hashtextextended('login:' || ${input.email}, 0)) AS ok`,
+      );
+      if (!locked.rows[0]?.ok) return { kind: 'throttled' };
 
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(sql`lower(${users.email}) = ${input.email}`);
-    const valid = user
-      ? await verifyPassword(user.passwordHash, input.password)
-      : (await verifyPassword(await this.dummyHash, input.password), false);
+      // Per-email backoff applies whether or not the account exists, so it can't reveal which emails do.
+      const [attempt] = await tx
+        .select()
+        .from(loginAttempts)
+        .where(eq(loginAttempts.emailHash, emailHash));
+      if (attempt?.lockedUntil && attempt.lockedUntil > now) return { kind: 'throttled' };
 
-    if (!user || !valid) {
-      await this.recordFailure(emailHash, now);
-      await this.audit(this.db, 'login_failure', client, user?.id ?? null, null);
-      throw new UnauthorizedException(INVALID_CREDENTIALS);
-    }
+      const [user] = await tx
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) = ${input.email}`);
+      const valid = user
+        ? await verifyPassword(user.passwordHash, input.password)
+        : (await verifyPassword(await this.dummyHash, input.password), false);
 
-    return this.db.transaction(async (tx) => {
+      if (!user || !valid) {
+        await this.recordFailure(tx, emailHash, now);
+        await this.audit(tx, 'login_failure', client, user?.id ?? null, null);
+        return { kind: 'invalid' };
+      }
+
       await tx.delete(loginAttempts).where(eq(loginAttempts.emailHash, emailHash));
       if (needsRehash(user.passwordHash)) {
         await tx
@@ -125,22 +137,44 @@ export class AuthService {
       }
       const response = await this.startSession(tx, user, client, now);
       await this.audit(tx, 'login_success', client, user.id, null);
-      return response;
+      return { kind: 'ok', response };
     });
+
+    // Thrown after commit, so the recorded failure is persisted rather than rolled back with the error.
+    if (outcome.kind === 'throttled') throw tooManyRequests();
+    if (outcome.kind === 'invalid') throw new UnauthorizedException(INVALID_CREDENTIALS);
+    return outcome.response;
   }
 
+  /**
+   * Rotates a refresh token. All work happens under a row lock on the session, taken first, so concurrent
+   * refreshes of one session run one at a time (no deadlocks, no lost updates).
+   *
+   * Reuse rule (ADR-003): presenting an already-used token revokes the whole session, except that the session's
+   * most recently used token is forgiven for REUSE_GRACE_MS, because a client that lost the response will retry
+   * it. A forgiven retry gets a new token and nothing is deleted: the earlier successor stays valid, so a
+   * response that reached the client is never invalidated, and later reuse of any of them is still detected.
+   */
   async refresh(refreshToken: string, client: ClientInfo): Promise<AuthResponse> {
     const now = new Date();
+    const tokenHash = sha256(refreshToken);
+
+    // Unlocked lookup, only to find which session to lock; everything is re-checked under the lock.
+    const [found] = await this.db
+      .select({ sessionId: refreshTokens.sessionId })
+      .from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, tokenHash));
+    if (!found) throw new UnauthorizedException(INVALID_REFRESH);
+
     const outcome = await this.db.transaction(async (tx): Promise<RefreshOutcome> => {
       const [row] = await tx
-        .select({ token: refreshTokens, session: sessions, user: users })
-        .from(refreshTokens)
-        .innerJoin(sessions, eq(sessions.id, refreshTokens.sessionId))
+        .select({ session: sessions, user: users })
+        .from(sessions)
         .innerJoin(users, eq(users.id, sessions.userId))
-        .where(eq(refreshTokens.tokenHash, sha256(refreshToken)))
-        .for('update');
+        .where(eq(sessions.id, found.sessionId))
+        .for('update', { of: sessions });
       if (!row) return { kind: 'invalid' };
-      const { token, session, user } = row;
+      const { session, user } = row;
 
       const sessionDead =
         session.revokedAt !== null ||
@@ -148,20 +182,36 @@ export class AuthService {
         session.createdAt < user.passwordChangedAt;
       if (sessionDead) return { kind: 'invalid' };
 
+      const [token] = await tx
+        .select()
+        .from(refreshTokens)
+        .where(
+          and(eq(refreshTokens.tokenHash, tokenHash), eq(refreshTokens.sessionId, session.id)),
+        );
+      if (!token) return { kind: 'invalid' };
+
       if (token.usedAt) {
-        if (now.getTime() - token.usedAt.getTime() > REUSE_GRACE_MS) {
-          // A rotated token came back: someone has a copy. End the whole session (ADR-003).
+        const [latest] = await tx
+          .select({ usedAt: max(refreshTokens.usedAt) })
+          .from(refreshTokens)
+          .where(eq(refreshTokens.sessionId, session.id));
+        const isLatestUsed = latest?.usedAt != null && token.usedAt >= latest.usedAt;
+        if (!isLatestUsed || now.getTime() - token.usedAt.getTime() > REUSE_GRACE_MS) {
+          // A token that was rotated long ago, or superseded by a later rotation, came back: someone has a
+          // copy. End the whole session.
           await this.revokeSession(tx, session.id, 'refresh_token_reuse', now);
           await this.audit(tx, 'refresh_reuse', client, user.id, session.id);
           return { kind: 'reuse' };
         }
-        // Retry within the grace window: replace whatever was issued in its place with a fresh token.
-        await tx
-          .delete(refreshTokens)
-          .where(and(eq(refreshTokens.sessionId, session.id), isNull(refreshTokens.usedAt)));
+        // Forgiven retry: issue another token below and leave the earlier ones as they are.
       } else {
         if (token.expiresAt <= now) return { kind: 'invalid' };
-        await tx.update(refreshTokens).set({ usedAt: now }).where(eq(refreshTokens.id, token.id));
+        // Rotating retires every other unused token of the session (a forgiven retry may have issued a
+        // sibling). Those are then "used" and only forgiven inside the grace window.
+        await tx
+          .update(refreshTokens)
+          .set({ usedAt: now })
+          .where(and(eq(refreshTokens.sessionId, session.id), isNull(refreshTokens.usedAt)));
       }
 
       await tx.update(sessions).set({ lastUsedAt: now }).where(eq(sessions.id, session.id));
@@ -193,6 +243,22 @@ export class AuthService {
   async logoutAll(principal: Principal, client: ClientInfo): Promise<void> {
     const now = new Date();
     await this.db.transaction(async (tx) => {
+      // The caller's own session must still be active. Otherwise a stolen access token of an already revoked
+      // session (valid until it expires) could keep revoking the sessions the user signs in to afterwards.
+      const [session] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.id, principal.sessionId),
+            eq(sessions.userId, principal.userId),
+            isNull(sessions.revokedAt),
+            gt(sessions.expiresAt, now),
+          ),
+        )
+        .for('update');
+      if (!session) throw new UnauthorizedException('Invalid or expired access token');
+
       await tx
         .update(sessions)
         .set({ revokedAt: now, revokedReason: 'logout_all' })
@@ -256,9 +322,10 @@ export class AuthService {
     };
   }
 
-  private async recordFailure(emailHash: Buffer, now: Date): Promise<void> {
+  /** Runs under the per-email advisory lock taken in login(), so the count and the deadline are set atomically. */
+  private async recordFailure(tx: Tx, emailHash: Buffer, now: Date): Promise<void> {
     const windowStart = new Date(now.getTime() - FAILURE_WINDOW_MS);
-    const [row] = await this.db
+    const [row] = await tx
       .insert(loginAttempts)
       .values({ emailHash, failedCount: 1, updatedAt: now })
       .onConflictDoUpdate({
@@ -273,7 +340,7 @@ export class AuthService {
       .returning({ failedCount: loginAttempts.failedCount });
     const lockMs = lockDurationMs(row?.failedCount ?? 1);
     if (lockMs > 0) {
-      await this.db
+      await tx
         .update(loginAttempts)
         .set({ lockedUntil: new Date(now.getTime() + lockMs) })
         .where(eq(loginAttempts.emailHash, emailHash));

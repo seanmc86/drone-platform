@@ -46,11 +46,14 @@ export function needsRehash(storedHash: string): boolean {
 
 let commonPasswords: Set<string> | undefined;
 
+/** One entry per line; '#' lines are comments. Accepts LF and CRLF, whatever the checkout's line endings. */
+export function parseBlocklist(text: string): Set<string> {
+  return new Set(text.split(/\r?\n/).filter((line) => line && !line.startsWith('#')));
+}
+
 function loadCommonPasswords(): Set<string> {
-  commonPasswords ??= new Set(
-    readFileSync(new URL('./common-passwords.txt', import.meta.url), 'utf8')
-      .split('\n')
-      .filter((line) => line && !line.startsWith('#')),
+  commonPasswords ??= parseBlocklist(
+    readFileSync(new URL('./common-passwords.txt', import.meta.url), 'utf8'),
   );
   return commonPasswords;
 }
@@ -63,7 +66,8 @@ export function passwordPolicyIssues(
   password: string,
   context: { email: string; displayName: string },
 ): ValidationIssue[] {
-  if (/^(.)\1+$/.test(password)) {
+  // `s`: '.' also matches newlines; `u`: one emoji is one character, not two surrogate halves.
+  if (/^(.)\1+$/su.test(password)) {
     return [{ path: 'password', message: 'The password must not be a single repeated character.' }];
   }
   const lower = password.toLowerCase();

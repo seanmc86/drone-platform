@@ -1,6 +1,5 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiNoContentResponse, ApiTags } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
 import {
   AuthResponseSchema,
   LoginRequestSchema,
@@ -20,7 +19,7 @@ import { CurrentUser, type Principal, Public } from './decorators.js';
 
 @ApiTags('auth')
 @Controller('auth')
-@UseGuards(ThrottlerGuard) // per-IP rate limit on every /auth route (AUTH_RATE_LIMIT_PER_MINUTE)
+// Rate limited per IP across all /auth routes by the global ThrottlerGuard (see AuthModule).
 @Errors(HttpStatus.TOO_MANY_REQUESTS)
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
