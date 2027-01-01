@@ -296,6 +296,31 @@ describe('refresh tokens', () => {
     expect(expectError(retry.body, 401).message).toBe('Invalid or expired refresh token');
   });
 
+  it('AUTH-09 a sibling that expired before its successor rotated gets no grace', async () => {
+    const DAY = 86_400_000;
+    const { tokens: a } = await registerUser(t.server);
+    travel(6 * DAY);
+    const b = AuthResponseSchema.parse((await refresh(t.server, a.refreshToken)).body).tokens; // expires day 13
+    travel(5_000);
+    const c = AuthResponseSchema.parse((await refresh(t.server, a.refreshToken)).body).tokens; // grace retry, 5 s later
+    travel(7 * DAY - 3_000); // day 13 plus 2 s: b has expired, c (5 s later) has not
+    expect((await refresh(t.server, c.refreshToken)).status).toBe(200); // rotating c retires b too
+    const expired = await refresh(t.server, b.refreshToken); // b is "used" now, inside the grace window
+    expect(expired.status).toBe(401);
+    expect(expectError(expired.body, 401).message).toBe('Invalid or expired refresh token');
+  });
+
+  it('AUTH-24 a password change after the session began ends its refresh tokens', async () => {
+    const { user, tokens } = await registerUser(t.server);
+    await db.query(
+      "UPDATE users SET password_changed_at = now() + interval '1 second' WHERE id = $1",
+      [user.id],
+    );
+    const res = await refresh(t.server, tokens.refreshToken);
+    expect(res.status).toBe(401);
+    expectError(res.body, 401);
+  });
+
   it('AUTH-09 unknown and expired refresh tokens return 401', async () => {
     expect((await refresh(t.server, 'definitely-not-a-real-token')).status).toBe(401);
 
@@ -512,6 +537,31 @@ describe('concurrent logout-all', () => {
       expect(results.some((r) => r.status === 204)).toBe(true);
       for (const s of sessions) expect((await refresh(t.server, s.refreshToken)).status).toBe(401);
     }
+  });
+});
+
+describe('login failure window', () => {
+  it('AUTH-25 failures older than the window are forgotten, recent ones are not', async () => {
+    const { user } = await registerUser(t.server);
+    const state = async () =>
+      (
+        await db.query<{ failed_count: number; locked_until: Date | null }>(
+          `SELECT failed_count, locked_until FROM login_attempts
+            WHERE email_hash = sha256(convert_to($1, 'UTF8'))`,
+          [user.email],
+        )
+      ).rows[0];
+
+    for (let i = 0; i < 3; i++) await login(t.server, user.email, 'wrong password attempt');
+    expect(await state()).toMatchObject({ failed_count: 3, locked_until: null });
+
+    travel(23 * 3_600_000); // still inside the 24-hour window: the count continues
+    await login(t.server, user.email, 'wrong password attempt');
+    expect(await state()).toMatchObject({ failed_count: 4, locked_until: null });
+
+    travel(25 * 3_600_000); // past the window since the last failure: start again at 1, no lock
+    await login(t.server, user.email, 'wrong password attempt');
+    expect(await state()).toMatchObject({ failed_count: 1, locked_until: null });
   });
 });
 

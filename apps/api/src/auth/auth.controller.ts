@@ -61,6 +61,7 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Session ended (also returned for unknown tokens)' })
+  @Errors(HttpStatus.BAD_REQUEST)
   logout(
     @Body({ schema: RefreshTokenRequestSchema }) body: RefreshTokenRequest,
     @Client() client: ClientInfo,

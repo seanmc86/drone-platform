@@ -396,7 +396,7 @@ it.
 | AUTH-06 | 5 failed logins → 429; correct password also refused until the lock expires; an unknown email gets the identical sequence of responses                                                           |
 | AUTH-07 | Refresh with a valid token → new pair; old refresh token marked used                                                                                                                             |
 | AUTH-08 | Reuse an already-rotated refresh token (outside the grace window) → 401 and the session's newest token also stops working                                                                        |
-| AUTH-09 | Refresh with an expired or unknown token → 401                                                                                                                                                   |
+| AUTH-09 | Refresh with an expired or unknown token → 401, including a forgiven retry or a retired sibling whose idle expiry has passed                                                                     |
 | AUTH-10 | Logout → that session's refresh token stops working; other sessions unaffected                                                                                                                   |
 | AUTH-11 | Logout-all → every session's refresh token stops working                                                                                                                                         |
 | AUTH-12 | Protected route without a token, with a malformed token, with an expired token, with a token signed by another key, and with `alg: none` → 401 each                                              |
@@ -410,6 +410,8 @@ it.
 | AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                                                                      |
 | AUTH-21 | `logout-all` called at once from several sessions of one user → no 5xx, no deadlock; every session ends                                                                                          |
 | AUTH-23 | Logout with a token of an already revoked session → 204, and the original `revoked_at` and reason are unchanged                                                                                  |
+| AUTH-24 | A password change after the session began ends its refresh tokens (401)                                                                                                                          |
+| AUTH-25 | Login failures older than the 24-hour window are forgotten; recent ones keep counting, with no lock before five                                                                                  |
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                                                                        |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                                                                            |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                                                                            |
