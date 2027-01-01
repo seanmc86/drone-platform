@@ -56,6 +56,7 @@ describe('drones', () => {
 
   it('DRN-04 drones require authentication', async () => {
     expectError((await request(t.server).get('/drones').expect(401)).body, 401);
+    expectError((await request(t.server).post('/drones').send(drone).expect(401)).body, 401);
   });
 
   it.each(['name', 'model'] as const)(
