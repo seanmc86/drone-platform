@@ -1,3 +1,4 @@
+import { NewPasswordSchema } from '@drone/shared';
 import { eq } from 'drizzle-orm';
 import { type Pool } from 'pg';
 import { createDatabase, createPool, type Database } from '../../src/db/database.js';
@@ -36,7 +37,13 @@ describe('seed', () => {
     await expect(seed(db, '😀'.repeat(129))).rejects.toThrow(/SEED_DEMO_PASSWORD/);
   });
 
-  it('DB-14 refuses a weak demo password', async () => {
+  it('DB-14 refuses a common demo password that is long enough to pass the length check', async () => {
+    const common = '1qaz2wsx3edc4rfv'; // 16 characters, on the blocklist
+    expect(NewPasswordSchema.safeParse(common).success).toBe(true);
+    await expect(seed(db, common)).rejects.toThrow(/SEED_DEMO_PASSWORD/);
+  });
+
+  it('DB-14 refuses a short demo password', async () => {
     await expect(seed(db, 'password')).rejects.toThrow(/SEED_DEMO_PASSWORD/);
   });
 });
