@@ -460,9 +460,10 @@ which is a manual step.
 
 ## 8. Implementation notes (what changed from the spec, and why)
 
-- **Grace-window retries (AUTH-15):** within 10 s, presenting the just-rotated token issues a fresh token and
-  **deletes** any unused token issued in its place. They're deleted rather than marked used, so a client that
-  later presents the superseded token gets a plain 401, not a reuse alarm that would end the session.
+- **Grace-window retries (AUTH-15, AUTH-17):** the window (10 s) applies only to the session's most recently used
+  token. A retry gets a new token and nothing is deleted, so a response that already reached the client stays valid;
+  rotating a token marks the session's other unused tokens as used. Replaying an older ancestor, or any token after
+  the window, revokes the session. Refresh runs under a row lock on the session (AUTH-16). See the ADR-003 update.
 - **Reuse revocation commits before the 401.** The refresh transaction returns an outcome, and the error is thrown
   after commit. Throwing inside the transaction would roll the revocation back.
 - **Response serialization strips undeclared fields.** Mutation-tested: adding `passwordHash` to the user DTO
