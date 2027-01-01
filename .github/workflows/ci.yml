@@ -37,7 +37,15 @@ jobs:
       - name: Lint, typecheck, unit tests, build
         run: pnpm turbo run lint typecheck test build
 
-      - name: API e2e tests
+      # Fails if the Drizzle schema changed without a committed migration.
+      - name: Migrations match schema
+        run: pnpm --filter @drone/api db:check
+
+      # Testcontainers starts Postgres in Docker, which GitHub's Ubuntu runners provide.
+      - name: API integration tests (Postgres)
+        run: pnpm --filter @drone/api test:int
+
+      - name: API e2e tests (full app + Postgres)
         run: pnpm --filter @drone/api test:e2e
 
   commitlint:

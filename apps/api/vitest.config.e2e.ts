@@ -1,10 +1,3 @@
-import { defineConfig } from 'vitest/config';
+import { databaseTestConfig } from './test/support/vitest.base.js';
 
-export default defineConfig({
-  test: {
-    globals: true,
-    // AppModule validates env at import time, so it must be set before the test file loads
-    env: { DATABASE_URL: 'postgres://drone:drone@localhost:5432/drone' },
-    include: ['test/**/*.e2e-spec.ts'],
-  },
-});
+export default databaseTestConfig(['test/e2e/**/*.e2e-spec.ts']);

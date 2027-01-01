@@ -5,13 +5,13 @@ Status: **approved 2026-12-08, in progress** on branch `feat/week-2-core-api-aut
 Tracker tasks: T007, T008, T009, T010, T011. Every commit for this week carries a `Refs: Txxx` trailer, and every
 e2e test name starts with its scenario ID (e.g. `AUTH-07`), so each item here can be found with a repo search.
 
-| ID   | Task                                                | Status                                                                 | Where to look                                   |
-| ---- | --------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
-| T007 | Drizzle schema: users, drones, flights, telemetry   | In progress                                                            | `apps/api/src/db/schema/`                       |
-| T008 | Migrations + seed script                            | Not started                                                            | `apps/api/drizzle/`, `apps/api/src/db/seed.ts`  |
-| T009 | Auth: register/login, JWT access + refresh rotation | Not started                                                            | `apps/api/src/auth/`                            |
-| T010 | OpenAPI generation + shared Zod DTOs                | Not started (ADR-002 written)                                          | `packages/shared/src/`, `apps/api/openapi.json` |
-| T011 | GitHub Actions CI                                   | Done (base workflow); integration tests and OpenAPI drift check to add | `.github/workflows/ci.yml`                      |
+| ID   | Task                                                | Status                                                              | Where to look                                   |
+| ---- | --------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
+| T007 | Drizzle schema: users, drones, flights, telemetry   | Done                                                                | `apps/api/src/db/schema/`                       |
+| T008 | Migrations + seed script                            | Migrations done; seed pending                                       | `apps/api/drizzle/`, `apps/api/src/db/seed.ts`  |
+| T009 | Auth: register/login, JWT access + refresh rotation | Not started                                                         | `apps/api/src/auth/`                            |
+| T010 | OpenAPI generation + shared Zod DTOs                | Not started (ADR-002 written)                                       | `packages/shared/src/`, `apps/api/openapi.json` |
+| T011 | GitHub Actions CI                                   | Done (base workflow, integration tests); OpenAPI drift check to add | `.github/workflows/ci.yml`                      |
 
 ---
 
@@ -175,7 +175,7 @@ avoids rewriting a table. Week 4's T018 then focuses on the batch writer.
 
 **Partition management (B1 detail).**
 
-- Daily partitions: `telemetry_points_20261208`, etc. Rule of thumb: partitions of millions to tens of millions of
+- Daily partitions: `telemetry_points_p20261208`, etc. Rule of thumb: partitions of millions to tens of millions of
   rows, and a total count in the tens to low hundreds. 30 days' retention gives about 30.
 - A maintenance job in the API (on startup and every hour) creates partitions 7 days ahead and drops those past
   retention (`TELEMETRY_RETENTION_DAYS`, default 30). It's plain SQL, unit-tested, and visible in the repo.
@@ -405,7 +405,11 @@ Integration tests (Testcontainers, no HTTP): DB-01 migrations apply cleanly to a
 is case-insensitive; DB-03 deleting a user cascades to drones, flights, sessions; DB-04 a telemetry row lands in the
 correct daily partition, and a row with no matching partition lands in `DEFAULT`; DB-05 inserting the same
 `(flight_id, ts, seq)` twice with `ON CONFLICT DO NOTHING` stores one row; DB-06 the partition maintenance job creates
-future partitions and drops expired ones; DB-07 the seed script is idempotent.
+future partitions and drops expired ones; DB-07 the seed script is idempotent;
+DB-08 the TypeScript telemetry columns match the migrated table (drizzle-kit can't check this partitioned table); DB-09 a
+lost idle connection is logged and doesn't crash the process; DB-10 one failing partition step doesn't block the others
+and is reported; DB-11 partition DDL gives up after `TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS` and leaks no timeout into
+the pool; DB-12 rows past retention are deleted from `DEFAULT`, newer ones stay. DB-15 a connection error on the client the job has checked out is logged and doesn't crash the process; DB-16 a run still in progress at the next tick stays tracked, so shutdown waits for it. DB-08 to DB-16 came from review.
 
 ## 7. CI (T011): done, not yet pushed
 
