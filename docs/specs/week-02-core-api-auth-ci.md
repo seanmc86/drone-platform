@@ -405,6 +405,7 @@ it.
 | AUTH-18 | `logout-all` with the access token of an already revoked session → 401, sessions created later are untouched                                        |
 | AUTH-19 | Parallel wrong-password logins for one email are admitted one at a time; every recorded failure counts, and a count of 5+ always carries a lock     |
 | AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                         |
+| AUTH-21 | `logout-all` called at once from several sessions of one user → no 5xx, no deadlock; every session ends                                             |
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                           |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                               |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                               |

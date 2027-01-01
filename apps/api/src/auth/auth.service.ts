@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, gt, isNull, max, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, max, sql } from 'drizzle-orm';
 import {
   type AuthResponse,
   type AuthTokens,
@@ -156,7 +156,6 @@ export class AuthService {
    * response that reached the client is never invalidated, and later reuse of any of them is still detected.
    */
   async refresh(refreshToken: string, client: ClientInfo): Promise<AuthResponse> {
-    const now = new Date();
     const tokenHash = sha256(refreshToken);
 
     // Unlocked lookup, only to find which session to lock; everything is re-checked under the lock.
@@ -175,6 +174,9 @@ export class AuthService {
         .for('update', { of: sessions });
       if (!row) return { kind: 'invalid' };
       const { session, user } = row;
+      // Read the clock only after the lock is held: taken earlier, a request that waited could stamp `used_at`
+      // older than a rotation that already committed, and "most recently used" would point at the wrong token.
+      const now = new Date();
 
       const sessionDead =
         session.revokedAt !== null ||
@@ -241,28 +243,36 @@ export class AuthService {
   }
 
   async logoutAll(principal: Principal, client: ClientInfo): Promise<void> {
-    const now = new Date();
     await this.db.transaction(async (tx) => {
-      // The caller's own session must still be active. Otherwise a stolen access token of an already revoked
-      // session (valid until it expires) could keep revoking the sessions the user signs in to afterwards.
-      const [session] = await tx
+      // Lock every live session of the user in a fixed order (by id) before touching any. Two sessions calling
+      // this at once then queue instead of each holding their own row and waiting for the other's (deadlock).
+      const live = await tx
         .select({ id: sessions.id })
         .from(sessions)
-        .where(
-          and(
-            eq(sessions.id, principal.sessionId),
-            eq(sessions.userId, principal.userId),
-            isNull(sessions.revokedAt),
-            gt(sessions.expiresAt, now),
-          ),
-        )
+        .where(and(eq(sessions.userId, principal.userId), isNull(sessions.revokedAt)))
+        .orderBy(sessions.id)
         .for('update');
-      if (!session) throw new UnauthorizedException('Invalid or expired access token');
+      const now = new Date();
+
+      // The caller's own session must still be active. Otherwise a stolen access token of an already revoked
+      // session (valid until it expires) could keep revoking the sessions the user signs in to afterwards.
+      const [own] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, principal.sessionId), gt(sessions.expiresAt, now)));
+      if (!own || !live.some((row) => row.id === principal.sessionId)) {
+        throw new UnauthorizedException('Invalid or expired access token');
+      }
 
       await tx
         .update(sessions)
         .set({ revokedAt: now, revokedReason: 'logout_all' })
-        .where(and(eq(sessions.userId, principal.userId), isNull(sessions.revokedAt)));
+        .where(
+          inArray(
+            sessions.id,
+            live.map((row) => row.id),
+          ),
+        );
       await this.audit(tx, 'logout_all', client, principal.userId, principal.sessionId);
     });
   }

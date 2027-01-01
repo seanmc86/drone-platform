@@ -59,7 +59,8 @@ What changed: refresh locks the session row first and does everything under that
 only to the session's most recently used token. A retry issues another token and deletes nothing; rotating a token
 marks its unused siblings used. The per-email login backoff is now serialised with a Postgres advisory lock (try-lock,
 so a flood against one email can't hold every pooled connection), and `logout-all` requires the caller's session to
-be active. The rate limiter runs before the auth guard and shares one budget across `/auth` endpoints.
+be active (locking all the user's live sessions in id order, so concurrent calls can't deadlock). A second login
+attempt for the same email while one is in flight gets a 429. The rate limiter runs before the auth guard and shares one budget across `/auth` endpoints.
 
 Not done yet: a scheduled cleanup of stale `login_attempts` rows and expired sessions with their token history. Both
 grow without bound today; it is its own small change.
