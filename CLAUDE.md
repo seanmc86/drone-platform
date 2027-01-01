@@ -9,6 +9,8 @@ Read this first. It is the shared context for any Claude session (VS Code, CLI, 
 - **Private presentation notes (local only, gitignored):** `private/presenting-this-project.md`: pitch, talking
   points, likely interview questions, and a "prove it to yourself" list. Add a section at the end of every week.
 - **Decisions:** `docs/adr/`. Check before re-opening a decision that's already been made.
+- **Review guidelines:** `docs/engineering/review-guidelines.md`: adversarial checklist, independent review before a PR,
+  how to review and respond to review. Tool-neutral: the same rules apply to Claude, Copilot and humans.
 - **Weekly specs:** `docs/specs/week-NN-*.md`, written and reviewed **before** implementation: tasks with tracker IDs,
   decisions (open or approved), data model, e2e scenario IDs.
 
@@ -19,6 +21,17 @@ Read this first. It is the shared context for any Claude session (VS Code, CLI, 
   week. Each PR must pass every check on its own, so the suite is verified step by step and a human can
   reasonably review it. Stack PRs when one depends on another, and say so in the description.
 - PR descriptions list the tracker IDs, the scenario IDs covered, and how to verify locally.
+
+## Before opening a pull request
+
+- From week 3 on, every spec has a "failure and abuse cases" section (concurrency, replay, hostile input, lifecycle, failure), with
+  scenario IDs and tests like any other scenario.
+- Every branch gets a review from a **new subagent** (fresh context: it sees only the diff, the spec and the checklist
+  in `docs/engineering/review-guidelines.md`) before its PR is opened. Report it in the PR description under
+  "Pre-PR review": reviewer, commit SHA, findings, how each was resolved. A change after the review means re-run it.
+- Push and open PRs without asking, unless something blocks on my decision. Don't open PRs as drafts. Copilot
+  reviews the PR; a new agent triages its comments, fixes or rebuts each, and replies in the thread before resolving.
+- This is guidance, not enforced by a hook.
 
 ## Traceability (so claims are verifiable by searching the repo)
 
