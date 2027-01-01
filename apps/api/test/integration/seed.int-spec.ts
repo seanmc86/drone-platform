@@ -30,6 +30,12 @@ describe('seed', () => {
     expect(await db.select().from(drones).where(eq(drones.ownerId, first.userId))).toHaveLength(2);
   });
 
+  it('DB-07 refuses a demo password over the 128-character maximum', async () => {
+    const tooLong = 'correct horse battery staple '.repeat(5); // 145 characters
+    await expect(seed(db, tooLong)).rejects.toThrow(/SEED_DEMO_PASSWORD/);
+    await expect(seed(db, '😀'.repeat(129))).rejects.toThrow(/SEED_DEMO_PASSWORD/);
+  });
+
   it('DB-07 refuses a weak demo password', async () => {
     await expect(seed(db, 'password')).rejects.toThrow(/SEED_DEMO_PASSWORD/);
   });

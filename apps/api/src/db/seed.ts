@@ -4,6 +4,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { and, eq, sql } from 'drizzle-orm';
+import { NewPasswordSchema } from '@drone/shared';
 import { hashPassword, passwordPolicyIssues } from '../auth/password.js';
 import { createDatabase, createPool, type Database } from './database.js';
 import { drones, users } from './schema/index.js';
@@ -19,8 +20,9 @@ export async function seed(db: Database, demoPassword: string): Promise<{ userId
     email: DEMO_EMAIL,
     displayName: 'Demo Pilot',
   });
-  if (demoPassword.length < 15 || issues.length) {
-    throw new Error('SEED_DEMO_PASSWORD must be at least 15 characters and not common');
+  // Same length rules as registration (15–128 code points), so the seeded account could also have signed up.
+  if (!NewPasswordSchema.safeParse(demoPassword).success || issues.length) {
+    throw new Error('SEED_DEMO_PASSWORD must be 15–128 characters and not common');
   }
 
   return db.transaction(async (tx) => {
