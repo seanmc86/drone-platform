@@ -1,6 +1,7 @@
 import { HealthResponseSchema } from '@drone/shared';
 import request from 'supertest';
 import { bootTestApp, type TestApp } from '../support/app.js';
+import { expectError } from '../support/http.js';
 
 const ORIGIN = 'http://localhost:3000';
 let t: TestApp;
@@ -32,6 +33,7 @@ describe('health', () => {
       .send({ padding: 'x'.repeat(200_000) })
       .expect(413);
     expect(res.headers['access-control-allow-origin']).toBe(ORIGIN);
+    expectError(res.body, 413);
   });
 
   it('HLTH-04 outside production the CSP does not force https (Safari on localhost)', async () => {

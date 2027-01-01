@@ -399,7 +399,17 @@ it.
 | DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                           |
 | DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                               |
 | HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                               |
+| HLTH-03 | CORS headers are set on a 413 from the body parser, and its body matches `ErrorResponse`                                                            |
+| HLTH-04 | Outside production the CSP has no `upgrade-insecure-requests`                                                                                       |
+| PIPE-01 | A valid request is transformed by its schema (numeric strings coerced, text trimmed)                                                                |
+| PIPE-02 | An invalid nested field → 400 with a dotted issue path through keys and array indexes                                                               |
+| PIPE-03 | Several problems are all reported; a body that isn't an object has an empty path                                                                    |
+| RET-01  | Response fields the schema doesn't declare never reach the client (raw body checked)                                                                |
+| ERR-01  | HTTP exceptions with string and array messages use the `ErrorResponse` shape                                                                        |
+| ERR-02  | An unexpected error is a generic 500: details are logged, never returned                                                                            |
+| ERR-03  | An unknown route is a 404 in the `ErrorResponse` shape                                                                                              |
 | DOC-01  | `GET /docs-json` contains every route above, and the committed `openapi.json` is up to date                                                         |
+| DOC-02  | `/health` documents its 500 response                                                                                                                |
 
 Integration tests (Testcontainers, no HTTP): DB-01 migrations apply cleanly to an empty database; DB-02 unique email
 is case-insensitive; DB-03 deleting a user cascades to drones, flights, sessions; DB-04 a telemetry row lands in the
