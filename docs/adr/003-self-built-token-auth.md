@@ -44,6 +44,36 @@ Option 1, built to these rules:
   WebSocket connections re-check the session (week 5).
 - **Moving to Cognito or Auth0 later** is mostly configuration. Protected routes only trust a JWKS URL, issuer and
   audience. I'd point those at the provider, delete the auth module, and map the provider's `sub` to our users table.
-- **Key rotation:** publish the new public key alongside the old one in the JWKS, switch signing to the new `kid`,
+- **Key rotation (not supported yet, see the update below):** publish the new public key alongside the old one in the JWKS, switch signing to the new `kid`,
   and remove the old key after 15 minutes (one access-token lifetime). Not automated yet.
 - Rate-limit counters are in memory per instance. If week 5 introduces Redis, they move there.
+
+## Update 2027-01-01: refresh rotation after review
+
+The first version let any used token inside the 10-second window through, and deleted the unused successor when a
+retry arrived. Review found that this let a replayed older token (T0 after T0 → T1 → T2) obtain a valid token
+instead of revoking the session, that deleting history meant a later reuse of the deleted token went unnoticed, and
+that two concurrent refreshes could deadlock or invalidate a token that had just been returned.
+
+What changed: refresh locks the session row first and does everything under that lock. The grace window applies
+only to the session's most recently used token, identified by a per-session rotation counter (`rotation_seq`, stored
+on each retired token as `used_generation`) rather than by timestamps, so equal timestamps or skewed clocks can't
+blur it; timestamps only time the window. A retry issues another token and deletes nothing, checks the token's idle
+expiry, and rotating marks the session's unused siblings used. A partial index keeps that scan small.
+
+Login reserves each attempt (count and lock deadline together) in a short transaction serialised per email by a row
+lock, then hashes with no connection held, so parallel guesses are limited to five and Argon2 work can't exhaust the
+pool. `logout-all` requires the caller's session to be active, locking all of the user's live sessions in id order so
+concurrent calls can't deadlock; `logout` never overwrites an earlier revocation. The rate limiter runs before the
+auth guard and shares one budget across `/auth` endpoints.
+
+Accepted limitations: (1) the lock cap bounds each lock, not the total: an attacker can keep an account locked with
+about four wrong guesses an hour, and a correct password is refused while locked. A recovery path (emailed unlock)
+comes with password reset. (2) Racing a retry of the previous refresh token with the current one can end the session,
+because it is indistinguishable from a replay.
+
+Not done yet, each its own PR: (1) a scheduled cleanup of stale `login_attempts` rows and expired sessions with their
+token history, which grow without bound today; (2) **key rotation**: verification trusts only the current signing
+key and the JWKS publishes only that key, so replacing `JWT_PRIVATE_KEY` invalidates live access tokens and rolling
+deployments with different keys reject each other's tokens. The "Key rotation" consequence above describes the intent,
+not current behaviour; it needs an overlapping verification key set selected by `kid`.

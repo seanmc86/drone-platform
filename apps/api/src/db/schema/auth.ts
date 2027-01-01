@@ -17,6 +17,11 @@ export const sessions = pgTable(
     expiresAt: tstz('expires_at').notNull(),
     revokedAt: tstz('revoked_at'),
     revokedReason: text('revoked_reason'),
+    /**
+     * Counts rotations of this session's refresh tokens, incremented under the session row lock. Tokens retired by
+     * the same rotation share its number, so "most recently used" never depends on clocks or timestamp ties.
+     */
+    rotationSeq: integer('rotation_seq').notNull().default(0),
     userAgent: text('user_agent'),
     createdIp: text('created_ip'),
   },
@@ -37,8 +42,16 @@ export const refreshTokens = pgTable(
     expiresAt: tstz('expires_at').notNull(),
     /** Set when rotated. Presenting a used token again (outside the grace window) is reuse. */
     usedAt: tstz('used_at'),
+    /** The session's `rotationSeq` when this token was retired. Only the latest generation is forgiven on retry. */
+    usedGeneration: integer('used_generation'),
   },
-  (t) => [index('refresh_tokens_session_idx').on(t.sessionId)],
+  (t) => [
+    index('refresh_tokens_session_idx').on(t.sessionId),
+    // Rotation retires the session's unused tokens; this keeps that scan independent of the retained history.
+    index('refresh_tokens_session_unused_idx')
+      .on(t.sessionId)
+      .where(sql`${t.usedAt} IS NULL`),
+  ],
 );
 
 /**

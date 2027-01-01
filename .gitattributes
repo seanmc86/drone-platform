@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Read by the password policy at runtime; keep LF so entries never carry a stray \r.
+apps/api/src/auth/common-passwords.txt text eol=lf

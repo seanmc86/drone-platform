@@ -15,6 +15,13 @@
       "when": 1796731678700,
       "tag": "0001_telemetry_points_partitioned",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798835674131,
+      "tag": "0002_auth_rotation_generation",
+      "breakpoints": true
     }
   ]
 }
