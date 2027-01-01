@@ -9,7 +9,27 @@ export const EmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(25
  */
 export const PASSWORD_MIN_LENGTH = 15;
 export const PASSWORD_MAX_LENGTH = 128;
-export const NewPasswordSchema = z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH);
+
+/** Length in Unicode code points, so an emoji counts as 1 (`string.length` counts UTF-16 units, where it is 2). */
+export const codePointLength = (value: string): number => Array.from(value).length;
+
+/**
+ * Every code point is 1 or 2 UTF-16 units, so the unit-based `min`/`max` below are loose bounds that stay
+ * visible in the generated OpenAPI; the refinements enforce the exact code-point limits.
+ */
+const passwordWithin = (min: number, max: number) =>
+  z
+    .string()
+    .min(min)
+    .max(max * 2)
+    .refine((value) => codePointLength(value) >= min, {
+      error: `Must be at least ${String(min)} characters`,
+    })
+    .refine((value) => codePointLength(value) <= max, {
+      error: `Must be at most ${String(max)} characters`,
+    });
+
+export const NewPasswordSchema = passwordWithin(PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH);
 
 export const RegisterRequestSchema = z.object({
   email: EmailSchema,
@@ -21,7 +41,7 @@ export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 /** Login doesn't re-apply the password policy: it only needs to be a plausible string. */
 export const LoginRequestSchema = z.object({
   email: EmailSchema,
-  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  password: passwordWithin(1, PASSWORD_MAX_LENGTH),
 });
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
