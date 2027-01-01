@@ -22,6 +22,8 @@ const passwordWithin = (min: number, max: number) =>
     .string()
     .min(min)
     .max(max * 2)
+    // JSON Schema's maxLength counts code points, so the document should state the real limit.
+    .meta({ maxLength: max })
     .refine((value) => codePointLength(value) >= min, {
       error: `Must be at least ${String(min)} characters`,
     })
