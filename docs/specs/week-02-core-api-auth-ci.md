@@ -292,8 +292,11 @@ product.
 - **Rate limits:** `@nestjs/throttler` on `/auth/*`, e.g. 10 requests per minute per IP. Its default store is in
   memory, so per instance; it moves to Redis if week 5 introduces Redis.
 - **Per-account backoff:** after 5 consecutive failures for an email address, further attempts for it are refused for
-  a period that doubles each time, capped at 15 minutes. The cap stops an attacker from locking a real user out
-  indefinitely. It's stored in a `login_attempts` table keyed by a hash of the normalised email, **not** in `users`.
+  a period that doubles each time, capped at 15 minutes. The cap bounds each lock, but **not the total lockout**: an attacker who guesses wrongly once
+  each time a lock expires keeps the account locked (about four guesses an hour), because a correct password is refused
+  while locked. That denial-of-service limitation is accepted until there's a recovery path such as an emailed unlock
+  link (with password reset); per-IP limits still apply. Each attempt is counted when it is admitted, in a short
+  row-locked transaction, so a burst of parallel guesses is limited to five; hashing then runs with no connection held. It's stored in a `login_attempts` table keyed by a hash of the normalised email, **not** in `users`.
   That way it works across instances, and unknown emails are throttled exactly like real ones, so lockout behaviour
   can't be used to discover which emails have accounts. Same 429 response as the per-IP limit.
 - **No account enumeration on login:** the same error and the same response time whether the email exists or not
@@ -383,43 +386,44 @@ it.
 
 ### E2E scenarios (week 2)
 
-| ID      | Scenario                                                                                                                                            |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AUTH-01 | Register with a valid email and password → 201, tokens returned, response matches schema, no `password_hash` in body                                |
-| AUTH-02 | Register with an email that exists (different case) → 409                                                                                           |
-| AUTH-03 | Register with a too-short or common password → 400 with a field-level error                                                                         |
-| AUTH-04 | Login with correct credentials → 200, access token verifies against the JWKS endpoint                                                               |
-| AUTH-05 | Login with a wrong password and with an unknown email → identical 401 body                                                                          |
-| AUTH-06 | 5 failed logins → 429; correct password also refused until the lock expires; an unknown email gets the identical sequence of responses              |
-| AUTH-07 | Refresh with a valid token → new pair; old refresh token marked used                                                                                |
-| AUTH-08 | Reuse an already-rotated refresh token (outside the grace window) → 401 and the session's newest token also stops working                           |
-| AUTH-09 | Refresh with an expired or unknown token → 401                                                                                                      |
-| AUTH-10 | Logout → that session's refresh token stops working; other sessions unaffected                                                                      |
-| AUTH-11 | Logout-all → every session's refresh token stops working                                                                                            |
-| AUTH-12 | Protected route without a token, with a malformed token, with an expired token, with a token signed by another key, and with `alg: none` → 401 each |
-| AUTH-13 | `GET /auth/me` with a valid token → current user only                                                                                               |
-| AUTH-14 | Rate limit: more than N auth requests per minute from one IP, shared across all `/auth` endpoints and counting invalid-token requests → 429         |
-| AUTH-15 | Retry of the just-rotated token inside the grace window → 200 with a fresh token; the earlier successor still works (nothing is deleted)            |
-| AUTH-16 | Concurrent refreshes (same token; previous and current token) → no 5xx, no deadlock; every success leaves a usable session                          |
-| AUTH-17 | Replaying an older ancestor inside the grace window, or a retired sibling after it → 401 and the session is revoked                                 |
-| AUTH-18 | `logout-all` with the access token of an already revoked session → 401, sessions created later are untouched                                        |
-| AUTH-19 | Parallel wrong-password logins for one email are admitted one at a time; every recorded failure counts, and a count of 5+ always carries a lock     |
-| AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                         |
-| AUTH-21 | `logout-all` called at once from several sessions of one user → no 5xx, no deadlock; every session ends                                             |
-| DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                           |
-| DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                               |
-| HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                               |
-| HLTH-03 | CORS headers are set on a 413 from the body parser, and its body matches `ErrorResponse`                                                            |
-| HLTH-04 | Outside production the CSP has no `upgrade-insecure-requests`                                                                                       |
-| PIPE-01 | A valid request is transformed by its schema (numeric strings coerced, text trimmed)                                                                |
-| PIPE-02 | An invalid nested field → 400 with a dotted issue path through keys and array indexes                                                               |
-| PIPE-03 | Several problems are all reported; a body that isn't an object has an empty path                                                                    |
-| RET-01  | Response fields the schema doesn't declare never reach the client (raw body checked)                                                                |
-| ERR-01  | HTTP exceptions with string and array messages use the `ErrorResponse` shape                                                                        |
-| ERR-02  | An unexpected error is a generic 500: details are logged, never returned                                                                            |
-| ERR-03  | An unknown route is a 404 in the `ErrorResponse` shape                                                                                              |
-| DOC-01  | `GET /docs-json` contains every route above, and the committed `openapi.json` is up to date                                                         |
-| DOC-02  | `/health` documents its 500 response                                                                                                                |
+| ID      | Scenario                                                                                                                                                                                         |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AUTH-01 | Register with a valid email and password → 201, tokens returned, response matches schema, no `password_hash` in body                                                                             |
+| AUTH-02 | Register with an email that exists (different case) → 409                                                                                                                                        |
+| AUTH-03 | Register with a too-short or common password → 400 with a field-level error                                                                                                                      |
+| AUTH-04 | Login with correct credentials → 200, access token verifies against the JWKS endpoint                                                                                                            |
+| AUTH-05 | Login with a wrong password and with an unknown email → identical 401 body                                                                                                                       |
+| AUTH-06 | 5 failed logins → 429; correct password also refused until the lock expires; an unknown email gets the identical sequence of responses                                                           |
+| AUTH-07 | Refresh with a valid token → new pair; old refresh token marked used                                                                                                                             |
+| AUTH-08 | Reuse an already-rotated refresh token (outside the grace window) → 401 and the session's newest token also stops working                                                                        |
+| AUTH-09 | Refresh with an expired or unknown token → 401                                                                                                                                                   |
+| AUTH-10 | Logout → that session's refresh token stops working; other sessions unaffected                                                                                                                   |
+| AUTH-11 | Logout-all → every session's refresh token stops working                                                                                                                                         |
+| AUTH-12 | Protected route without a token, with a malformed token, with an expired token, with a token signed by another key, and with `alg: none` → 401 each                                              |
+| AUTH-13 | `GET /auth/me` with a valid token → current user only                                                                                                                                            |
+| AUTH-14 | Rate limit: more than N auth requests per minute from one IP, shared across all `/auth` endpoints and counting invalid-token requests → 429                                                      |
+| AUTH-15 | Retry of the just-rotated token inside the grace window → 200 with a fresh token; the earlier successor still works (nothing is deleted)                                                         |
+| AUTH-16 | Concurrent refreshes of the same token → all 200, no deadlock, every returned token usable. Racing the previous and the current token → no 5xx, but may end the session (it looks like a replay) |
+| AUTH-17 | Replaying an older ancestor inside the grace window, or a retired sibling after it → 401 and the session is revoked, also with a frozen or backwards clock                                       |
+| AUTH-18 | `logout-all` with the access token of an already revoked session → 401, sessions created later are untouched                                                                                     |
+| AUTH-19 | 12 parallel wrong-password logins for one email → exactly five are evaluated (401) and seven refused (429); the lock is set with the count                                                       |
+| AUTH-20 | `bearer`, `BEARER` and `Bearer` followed by several spaces are all accepted                                                                                                                      |
+| AUTH-21 | `logout-all` called at once from several sessions of one user → no 5xx, no deadlock; every session ends                                                                                          |
+| AUTH-23 | Logout with a token of an already revoked session → 204, and the original `revoked_at` and reason are unchanged                                                                                  |
+| DRN-01  | Create a drone, then list → only the caller's drones (another user's drones never appear)                                                                                                        |
+| DRN-02  | Invalid drone body (MAVLink system ID 0 or 300) → 400                                                                                                                                            |
+| HLTH-01 | `GET /health` → 200 and matches schema (exists today)                                                                                                                                            |
+| HLTH-03 | CORS headers are set on a 413 from the body parser, and its body matches `ErrorResponse`                                                                                                         |
+| HLTH-04 | Outside production the CSP has no `upgrade-insecure-requests`                                                                                                                                    |
+| PIPE-01 | A valid request is transformed by its schema (numeric strings coerced, text trimmed)                                                                                                             |
+| PIPE-02 | An invalid nested field → 400 with a dotted issue path through keys and array indexes                                                                                                            |
+| PIPE-03 | Several problems are all reported; a body that isn't an object has an empty path                                                                                                                 |
+| RET-01  | Response fields the schema doesn't declare never reach the client (raw body checked)                                                                                                             |
+| ERR-01  | HTTP exceptions with string and array messages use the `ErrorResponse` shape                                                                                                                     |
+| ERR-02  | An unexpected error is a generic 500: details are logged, never returned                                                                                                                         |
+| ERR-03  | An unknown route is a 404 in the `ErrorResponse` shape                                                                                                                                           |
+| DOC-01  | `GET /docs-json` contains every route above, and the committed `openapi.json` is up to date                                                                                                      |
+| DOC-02  | `/health` documents its 500 response                                                                                                                                                             |
 
 Integration tests (Testcontainers, no HTTP): DB-01 migrations apply cleanly to an empty database; DB-02 unique email
 is case-insensitive; DB-03 deleting a user cascades to drones, flights, sessions; DB-04 a telemetry row lands in the

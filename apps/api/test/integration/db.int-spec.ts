@@ -1,6 +1,7 @@
 /**
  * Database integration tests against real Postgres (Testcontainers). Scenario IDs: week 2 spec §6.
  */
+import { readFileSync } from 'node:fs';
 import { type ConfigService } from '@nestjs/config';
 import { eq, sql } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/pg-core';
@@ -121,7 +122,10 @@ describe('database', () => {
     const applied = await db.execute<{ count: number }>(
       sql`SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`,
     );
-    expect(applied.rows[0]?.count).toBe(2);
+    const journal = JSON.parse(
+      readFileSync(new URL('../../drizzle/meta/_journal.json', import.meta.url), 'utf8'),
+    ) as { entries: unknown[] };
+    expect(applied.rows[0]?.count).toBe(journal.entries.length);
   });
 
   it('DB-02 unique email is case-insensitive', async () => {

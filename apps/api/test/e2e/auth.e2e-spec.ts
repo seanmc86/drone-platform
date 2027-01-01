@@ -216,7 +216,7 @@ describe('refresh tokens', () => {
     expect((await refresh(t.server, issued[3] ?? '')).status).toBe(200);
   });
 
-  it('AUTH-16 a retry of the previous token racing the current token never returns a server error', async () => {
+  it('AUTH-16 a retry of the previous token racing the current token never returns a server error (it may end the session: indistinguishable from a replay)', async () => {
     const { tokens: original } = await registerUser(t.server);
     const current = AuthResponseSchema.parse(
       (await refresh(t.server, original.refreshToken)).body,
@@ -259,6 +259,43 @@ describe('refresh tokens', () => {
     expect((await refresh(t.server, d.refreshToken)).status).toBe(401);
   });
 
+  it('AUTH-17 a frozen or backwards clock cannot blur which token is the latest', async () => {
+    const at = Date.now() + 60_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // Same millisecond for all three rotations: a timestamp comparison would tie.
+    vi.setSystemTime(at);
+    const { tokens: t0 } = await registerUser(t.server);
+    const t1 = AuthResponseSchema.parse((await refresh(t.server, t0.refreshToken)).body).tokens;
+    // A second instance with a clock 5 s behind performs the next rotation.
+    vi.setSystemTime(at - 5_000);
+    const t2 = AuthResponseSchema.parse((await refresh(t.server, t1.refreshToken)).body).tokens;
+
+    vi.setSystemTime(at);
+    expect((await refresh(t.server, t0.refreshToken)).status).toBe(401); // older ancestor: reuse
+    expect((await refresh(t.server, t2.refreshToken)).status).toBe(401); // and the session is gone
+  });
+
+  it('AUTH-17 a legitimate retry of the latest token survives a clock that moved backwards', async () => {
+    const at = Date.now() + 60_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(at);
+    const { tokens: t0 } = await registerUser(t.server);
+    await refresh(t.server, t0.refreshToken); // the response is lost
+    vi.setSystemTime(at - 3_000); // another instance, slightly behind
+    expect((await refresh(t.server, t0.refreshToken)).status).toBe(200);
+  });
+
+  it('AUTH-09 a forgiven retry is still subject to the token idle expiry', async () => {
+    const { tokens } = await registerUser(t.server);
+    const idleMs = 7 * 86_400_000;
+    travel(idleMs - 1_000); // one second before the token expires
+    expect((await refresh(t.server, tokens.refreshToken)).status).toBe(200);
+    travel(6_000); // now 5 s past the token's expiry, but only 6 s after it was rotated: inside the grace window
+    const retry = await refresh(t.server, tokens.refreshToken);
+    expect(retry.status).toBe(401);
+    expect(expectError(retry.body, 401).message).toBe('Invalid or expired refresh token');
+  });
+
   it('AUTH-09 unknown and expired refresh tokens return 401', async () => {
     expect((await refresh(t.server, 'definitely-not-a-real-token')).status).toBe(401);
 
@@ -296,6 +333,33 @@ describe('logout', () => {
     expect((await refresh(t.server, a.refreshToken)).status).toBe(401);
     expect((await refresh(t.server, b.refreshToken)).status).toBe(401);
     expect(await authEvents(user.id)).toContain('logout_all');
+  });
+});
+
+describe('logout of a revoked session', () => {
+  it('AUTH-23 logout does not overwrite the reason a session was revoked for', async () => {
+    const { user, tokens: original } = await registerUser(t.server);
+    const second = AuthResponseSchema.parse(
+      (await refresh(t.server, original.refreshToken)).body,
+    ).tokens;
+    travel(11_000);
+    expect((await refresh(t.server, original.refreshToken)).status).toBe(401); // reuse: session revoked
+
+    const before = await db.query<{ revoked_at: Date; revoked_reason: string }>(
+      'SELECT revoked_at, revoked_reason FROM sessions WHERE user_id = $1',
+      [user.id],
+    );
+    await request(t.server)
+      .post('/auth/logout')
+      .send({ refreshToken: second.refreshToken })
+      .expect(204);
+    const after = await db.query<{ revoked_at: Date; revoked_reason: string }>(
+      'SELECT revoked_at, revoked_reason FROM sessions WHERE user_id = $1',
+      [user.id],
+    );
+    expect(after.rows[0]).toEqual(before.rows[0]);
+    expect(before.rows[0]?.revoked_reason).toBe('refresh_token_reuse');
+    expect(await authEvents(user.id)).not.toContain('logout');
   });
 });
 
@@ -452,26 +516,22 @@ describe('concurrent logout-all', () => {
 });
 
 describe('concurrent logins', () => {
-  it('AUTH-19 parallel wrong guesses are all counted, and the lock matches the count', async () => {
+  it('AUTH-19 a burst of parallel wrong guesses is admitted only up to the limit, then locked', async () => {
     const { user } = await registerUser(t.server);
     const results = await Promise.all(
       Array.from({ length: 12 }, () => login(t.server, user.email, 'wrong password attempt')),
     );
+    // Attempts are reserved one at a time under a row lock: exactly five are evaluated (401), the rest are refused.
     const statuses = results.map((r) => r.status);
-    for (const status of statuses) expect([401, 429]).toContain(status);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(7);
 
-    // Attempts that lost the per-email lock are rejected without being counted; every 401 was recorded.
-    const rejected = statuses.filter((s) => s === 401).length;
     const row = await db.query<{ failed_count: number; locked_until: Date | null }>(
       `SELECT failed_count, locked_until FROM login_attempts
         WHERE email_hash = sha256(convert_to($1, 'UTF8'))`,
       [user.email],
     );
-    expect(row.rows[0]?.failed_count).toBe(rejected);
-    // Guesses are admitted one at a time, so a burst of 12 can't all be evaluated before the lock applies.
-    expect(rejected).toBeGreaterThan(0);
-    expect(rejected).toBeLessThan(12);
-    // A failure count of 5 or more must always carry a lock: the deadline is written with the count.
-    expect(row.rows[0]?.locked_until !== null).toBe(rejected >= 5);
+    expect(row.rows[0]?.failed_count).toBe(5);
+    expect(row.rows[0]?.locked_until).not.toBeNull();
   });
 });
