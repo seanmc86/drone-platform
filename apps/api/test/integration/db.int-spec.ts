@@ -4,7 +4,7 @@
 import { type ConfigService } from '@nestjs/config';
 import { eq, sql } from 'drizzle-orm';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { type Pool } from 'pg';
+import { type Pool, type PoolClient } from 'pg';
 import { type Env } from '../../src/config/env.js';
 import { createDatabase, createPool, type Database } from '../../src/db/database.js';
 import {
@@ -89,6 +89,11 @@ async function partitionOf(flightId: string, seq: number): Promise<string | unde
         WHERE flight_id = ${flightId} AND seq = ${seq}`,
   );
   return result.rows[0]?.partition;
+}
+
+/** The hourly tick is private; tests drive it directly. */
+function runSafely(service: PartitionMaintenanceService): Promise<void> {
+  return (service as unknown as { runSafely: () => Promise<void> }).runSafely();
 }
 
 describe('database', () => {
@@ -327,6 +332,66 @@ describe('database', () => {
         await other.query('SELECT pg_advisory_unlock($1)', [0x7e1e_0001]);
         other.release();
       }
+    });
+
+    it('DB-15 a connection error while the job holds its client is logged, not fatal', async () => {
+      const realConnect = pool.connect.bind(pool) as unknown as () => Promise<PoolClient>;
+      const connectWithFailure = async (): Promise<PoolClient> => {
+        const client = await realConnect();
+        const query = client.query.bind(client);
+        let first = true;
+        client.query = ((...args: unknown[]) => {
+          if (first) {
+            first = false;
+            // Without a listener on the client, emitting 'error' throws (as it would crash a real process).
+            client.emit('error', new Error('connection lost'));
+          }
+          return (query as (...a: unknown[]) => unknown)(...args);
+        }) as typeof client.query;
+        return client;
+      };
+      const patched = pool as unknown as { connect: () => Promise<PoolClient> };
+      const original = patched.connect;
+      patched.connect = connectWithFailure;
+      try {
+        await expect(maintenance().run()).resolves.toBeDefined();
+      } finally {
+        patched.connect = original;
+      }
+    });
+
+    it('DB-16 a run still in progress at the next tick stays tracked for shutdown', async () => {
+      const service = maintenance();
+      let finish: () => void = () => undefined;
+      const run = vi.spyOn(service, 'run').mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => {
+              resolve({
+                skipped: false,
+                created: [],
+                dropped: [],
+                failed: [],
+                prunedFromDefault: 0,
+                defaultHasRows: false,
+              });
+            };
+          }),
+      );
+      const first = runSafely(service);
+      const second = runSafely(service); // the next hourly tick
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(second).toBe(first);
+
+      let stopped = false;
+      const shutdown = service.onApplicationShutdown().then(() => {
+        stopped = true;
+      });
+      await Promise.resolve();
+      expect(stopped).toBe(false); // still waiting for the original run
+      finish();
+      await shutdown;
+      expect(stopped).toBe(true);
     });
   });
 });

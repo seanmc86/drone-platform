@@ -409,7 +409,7 @@ future partitions and drops expired ones; DB-07 the seed script is idempotent;
 DB-08 the TypeScript telemetry columns match the migrated table (drizzle-kit can't check this partitioned table); DB-09 a
 lost idle connection is logged and doesn't crash the process; DB-10 one failing partition step doesn't block the others
 and is reported; DB-11 partition DDL gives up after `TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS` and leaks no timeout into
-the pool; DB-12 rows past retention are deleted from `DEFAULT`, newer ones stay. DB-08 to DB-12 came from review.
+the pool; DB-12 rows past retention are deleted from `DEFAULT`, newer ones stay. DB-15 a connection error on the client the job has checked out is logged and doesn't crash the process; DB-16 a run still in progress at the next tick stays tracked, so shutdown waits for it. DB-08 to DB-16 came from review.
 
 ## 7. CI (T011): done, not yet pushed
 

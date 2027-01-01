@@ -72,6 +72,9 @@ export class PartitionMaintenanceService implements OnApplicationBootstrap, OnAp
 
   private runSafely(): Promise<void> {
     if (this.stopping) return Promise.resolve();
+    // A pass still running at the next tick keeps its slot: starting another would lose track of it, and
+    // shutdown would stop waiting for the original.
+    if (this.inFlight) return this.inFlight;
     const run: Promise<void> = this.runAndLog().finally(() => {
       if (this.inFlight === run) this.inFlight = undefined;
     });
@@ -107,8 +110,16 @@ export class PartitionMaintenanceService implements OnApplicationBootstrap, OnAp
 
   async run(now: Date = new Date()): Promise<MaintenanceResult> {
     const client = await this.pool.connect();
-    // If the unlock fails the connection may still own the session-level lock, so it must not go back to the pool.
+    // The pool's own 'error' listener only covers idle clients. While this one is checked out, a lost connection
+    // would emit an unhandled 'error' and crash the process, so listen for the checkout's lifetime.
     let destroyClient = false;
+    const onClientError = (error: Error): void => {
+      destroyClient = true;
+      this.logger.error('Database connection lost during partition maintenance', error);
+    };
+    client.on('error', onClientError);
+    // Also set if the unlock fails: the connection may still own the session-level lock, so it must not go back
+    // to the pool.
     try {
       const { rows } = await client.query<{ locked: boolean }>(
         'SELECT pg_try_advisory_lock($1) AS locked',
@@ -146,6 +157,7 @@ export class PartitionMaintenanceService implements OnApplicationBootstrap, OnAp
         }
       }
     } finally {
+      client.off('error', onClientError);
       client.release(destroyClient);
     }
   }
