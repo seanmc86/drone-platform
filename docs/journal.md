@@ -207,7 +207,7 @@ mobile apps can rely on, and a CI pipeline that checks all of it automatically. 
 
 **5. Tests that run against a real database**
 
-- _What:_ 74 tests in three layers. Unit tests check pure logic. Integration tests check the database rules.
+- _What:_ tests in three layers (at the end of week 2: 66 unit across the API and shared package, 18 integration, 55 e2e; the suites grow, so run the test commands for the current count). Unit tests check pure logic. Integration tests check the database rules.
   End-to-end tests start the whole API and act like a client over HTTP. Database and e2e tests start a throwaway
   Postgres in Docker (Testcontainers), and every test file gets its own fresh copy.
 - _Why:_ the e2e scenarios were written in plain language in the spec first, reviewed, then turned into tests named
