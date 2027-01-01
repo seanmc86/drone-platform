@@ -25,7 +25,8 @@ Option 1. `telemetry_points` is `PARTITION BY RANGE (ts)` with **daily** partiti
 - **Maintenance job in the API.** At startup and hourly, it creates partitions 7 days ahead and drops partitions older
   than `TELEMETRY_RETENTION_DAYS` (default 30). It takes a Postgres advisory lock, so several API instances don't race.
 - **A `DEFAULT` partition** catches rows with no matching day, so a missed job never loses data. It should stay empty;
-  an alarm is added in week 11.
+  an alarm is added in week 11. Rows in it that are already past retention are deleted by the job in bounded batches,
+  and newer rows stay and are logged as a warning, because they mean routing went wrong.
 - **Created by a hand-written SQL migration**, because drizzle-kit can't declare partitioned tables. The table is
   still declared in TypeScript for typed queries, but kept out of drizzle-kit's diff.
 
@@ -33,6 +34,8 @@ Option 1. `telemetry_points` is `PARTITION BY RANGE (ts)` with **daily** partiti
 
 - Retention is a metadata operation (dropping a partition), not a slow `DELETE` that bloats the table.
 - Queries with a time filter read only the relevant days.
+- Each maintenance step runs in its own transaction with a bounded lock wait (`TELEMETRY_MAINTENANCE_LOCK_TIMEOUT_MS`,
+  default 5 s). One failing step doesn't block the rest, and failures are logged.
 - Partition creation is now something that can fail, and it must be monitored. The default partition turns that
   failure into a warning instead of lost data, but a non-empty default partition blocks creating that day's partition
   until its rows are moved.
