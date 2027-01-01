@@ -186,7 +186,7 @@ mobile apps can rely on, and a CI pipeline that checks all of it automatically. 
 - _Why it's built this way:_ if a refresh token is stolen and used, the real user's next refresh presents the old,
   already-swapped token. The server spots that, assumes theft, and ends that whole session's refresh tokens, so no
   new access tokens can be issued (an access token already issued keeps working for up to 15 minutes, and a retry
-  within 10 seconds of a swap is forgiven, because a client may simply have lost the response). Access tokens
+  of the most recent swap within 10 seconds is forgiven, because a client may simply have lost the response). Access tokens
   are signed with a private key, and anyone can check them with the public key at `/.well-known/jwks.json`, so
   other services can verify users without being able to impersonate them. Repeated wrong passwords slow down
   that email address, identically whether or not the account exists, so attackers can't use it to discover who
