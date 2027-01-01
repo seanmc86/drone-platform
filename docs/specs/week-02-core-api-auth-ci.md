@@ -1,17 +1,17 @@
 # Week 2 spec: core API, auth, CI
 
-Status: **approved 2026-12-08, in progress** on branch `feat/week-2-core-api-auth`. Task status below is kept current.
+Status: **implemented 2026-12-08** on branch `feat/week-2-core-api-auth`, awaiting PR review. All scenarios below have passing tests; search the repo for any ID.
 
 Tracker tasks: T007, T008, T009, T010, T011. Every commit for this week carries a `Refs: Txxx` trailer, and every
 e2e test name starts with its scenario ID (e.g. `AUTH-07`), so each item here can be found with a repo search.
 
-| ID   | Task                                                | Status                                                              | Where to look                                   |
-| ---- | --------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
-| T007 | Drizzle schema: users, drones, flights, telemetry   | Done                                                                | `apps/api/src/db/schema/`                       |
-| T008 | Migrations + seed script                            | Migrations done; seed pending                                       | `apps/api/drizzle/`, `apps/api/src/db/seed.ts`  |
-| T009 | Auth: register/login, JWT access + refresh rotation | Not started                                                         | `apps/api/src/auth/`                            |
-| T010 | OpenAPI generation + shared Zod DTOs                | Not started (ADR-002 written)                                       | `packages/shared/src/`, `apps/api/openapi.json` |
-| T011 | GitHub Actions CI                                   | Done (base workflow, integration tests); OpenAPI drift check to add | `.github/workflows/ci.yml`                      |
+| ID   | Task                                                | Status                             | Where to look                                              |
+| ---- | --------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------- |
+| T007 | Drizzle schema: users, drones, flights, telemetry   | Done                               | `apps/api/src/db/schema/`, `apps/api/drizzle/`             |
+| T008 | Migrations + seed script                            | Done                               | `apps/api/src/db/migrate.ts`, `apps/api/src/db/seed.ts`    |
+| T009 | Auth: register/login, JWT access + refresh rotation | Done                               | `apps/api/src/auth/`, `apps/api/test/e2e/auth.e2e-spec.ts` |
+| T010 | OpenAPI generation + shared Zod DTOs                | Done                               | `packages/shared/src/`, `apps/api/openapi.json`            |
+| T011 | GitHub Actions CI                                   | Done (first run happens on the PR) | `.github/workflows/ci.yml`                                 |
 
 ---
 
@@ -457,3 +457,22 @@ the 128-character maximum (counted in code points); DB-14 the seed refuses a com
 **How to review:** read the workflow file (about 50 lines). After pushing, the Actions tab shows the run, and a PR
 shows the checks. I'd suggest enabling branch protection on `main` (require the `verify` check) in GitHub settings,
 which is a manual step.
+
+## 8. Implementation notes (what changed from the spec, and why)
+
+- **Grace-window retries (AUTH-15, AUTH-17):** the window (10 s) applies only to the session's most recently used
+  token. A retry gets a new token and nothing is deleted, so a response that already reached the client stays valid;
+  rotating a token marks the session's other unused tokens as used. Replaying an older ancestor, or any token after
+  the window, revokes the session. Refresh runs under a row lock on the session (AUTH-16). See the ADR-003 update.
+- **Reuse revocation commits before the 401.** The refresh transaction returns an outcome, and the error is thrown
+  after commit. Throwing inside the transaction would roll the revocation back.
+- **Response serialization strips undeclared fields.** Mutation-tested: adding `passwordHash` to the user DTO
+  still passes AUTH-01, because the schema serializer removes it.
+- **Mutation testing** of the security paths. Each of these deliberate breakages makes a test fail: no session
+  revocation on reuse (AUTH-08), no failure recording (AUTH-06), no issuer, audience or type check (AUTH-12),
+  idempotency key with an extra column (DB-05), off-by-one retention boundary (unit test).
+- **`db:check` in CI** fails if the Drizzle schema changes without a committed migration. Verified by adding a
+  column without a migration (exit 1).
+- **Install scripts denied** for transitive dependencies (`allowBuilds` in `pnpm-workspace.yaml`); nothing needed them.
+- **Common-password list:** 10,000 most common passwords of 15+ characters from SecLists (MIT), in
+  `apps/api/src/auth/common-passwords.txt`.
